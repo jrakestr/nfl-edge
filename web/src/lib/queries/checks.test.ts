@@ -1,4 +1,15 @@
-import { formatFailedLine, formatGapCaption, groupFailedChecks, marketGapCaptions, statusFor, type RawCheck } from "./checks";
+import { vi } from "vitest";
+import {
+  checksForRun,
+  formatFailedLine,
+  formatGapCaption,
+  groupFailedChecks,
+  marketGapCaptions,
+  statusFor,
+  type RawCheck,
+} from "./checks";
+import * as cacheMod from "@/lib/cache";
+import * as dbMod from "@/lib/db";
 import type { GameChecks } from "@/lib/types";
 
 function row(over: Partial<RawCheck> & Pick<RawCheck, "check_name" | "passed">): RawCheck {
@@ -137,5 +148,28 @@ describe("statusFor", () => {
       }),
     ]);
     expect(out.failedRows[0]).toMatchObject({ value: 9.1, threshold: 8 });
+  });
+});
+
+describe("checksForRun", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("ignores a non-array cached value and falls back to the query", async () => {
+    const cachedSpy = vi.spyOn(cacheMod, "cached").mockResolvedValue({} as unknown as GameChecks[]);
+    const sqlMock = vi.fn().mockResolvedValue([
+      row({ game_id: "2026_10_SEA_LV", check_name: "td_sum", passed: true, severity: "invariant" }),
+    ]);
+    vi.spyOn(dbMod, "sql").mockReturnValue(sqlMock as unknown as ReturnType<typeof dbMod.sql>);
+
+    const out = await checksForRun("4b11b17d-5cbe-4ce2-ae5d-b73b76130e34");
+    expect(cachedSpy).toHaveBeenCalledWith(
+      ["checksForRun:v2", "4b11b17d-5cbe-4ce2-ae5d-b73b76130e34"],
+      expect.any(Function),
+      expect.any(Object),
+    );
+    expect(sqlMock).toHaveBeenCalledTimes(1);
+    expect(out.get("2026_10_SEA_LV")?.status).toBe("ok");
   });
 });

@@ -1,3 +1,4 @@
+import { cached, RUN_TTL, runTag } from "@/lib/cache";
 import { sql } from "@/lib/db";
 import { type TeamInput } from "@/lib/team-input";
 
@@ -12,6 +13,15 @@ function num(v: unknown): number | null {
 
 /** Per-team snapshot for a run. Empty when the table is missing or the run predates it. */
 export async function teamInputsForRun(runId: string): Promise<Record<string, TeamInput>> {
+  return (
+    (await cached(["teamInputsForRun", runId], () => teamInputsQuery(runId), {
+      tags: [runTag(runId)],
+      revalidate: RUN_TTL,
+    })) ?? {}
+  );
+}
+
+async function teamInputsQuery(runId: string): Promise<Record<string, TeamInput>> {
   try {
     const rows = (await sql()`
       select t.team,

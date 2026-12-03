@@ -22,6 +22,7 @@ import {
   topScorers,
   type AccuracyRow,
   type ContestRow,
+  type ContestStake,
   type LineupAccuracy,
   type Portfolio,
   type ProjectionAccuracy,
@@ -30,57 +31,135 @@ import {
   type ReviewLineup,
   type ScorerRow,
 } from "@/lib/review";
+import { signedMoney } from "@/components/history/format";
 import { cn } from "@/lib/utils";
 
 function money(n: number | null | undefined): string {
   return n == null ? dash : `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
+function Stat({
+  label,
+  value,
+  note,
+  valueClass,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  valueClass?: string;
+}) {
   return (
     <div className="flex flex-col gap-1">
       <span className="t-colhead text-muted-foreground">{label}</span>
-      <span className="t-tile tnum font-semibold">{value}</span>
+      <span className={cn("t-tile tnum font-semibold", valueClass)}>{value}</span>
       {note ? <span className="t-caption text-muted-foreground">{note}</span> : null}
     </div>
   );
+}
+
+function cashNote(contest: ReviewContest | null): string {
+  if (!contest) return "no contest file";
+  if (contest.cashScore == null) return "paid-place line was not saved";
+  return `scored ${fixed(contest.cashScore, 2)} or higher`;
+}
+
+function ordinal(n: number): string {
+  const v = n % 100;
+  const suf = v >= 11 && v <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] ?? "th";
+  return `${n.toLocaleString("en-US")}${suf}`;
+}
+
+function top1Note(contest: ReviewContest | null, stake: ContestStake | null): string {
+  if (!contest) return "no contest file";
+  if (contest.top1Score == null || contest.top1Rank == null) return "API load; no top-1% line";
+  const place = `${ordinal(contest.top1Rank)} place scored ${fixed(contest.top1Score, 2)}`;
+  const prize = stake?.top1Prize;
+  return prize != null && prize > 0 ? `${place} and paid ${money(prize)}` : place;
+}
+
+function stakeSentence(stake: ContestStake): string {
+  const won = `These lineups would have won ${money(stake.prizes)}.`;
+  if (stake.entryCost == null || stake.maxEntries == null || stake.entryFee == null || stake.net == null) {
+    return won;
+  }
+  return `Entering all ${stake.maxEntries.toLocaleString("en-US")} at ${money(stake.entryFee)} costs ${money(stake.entryCost)}. ${won}`;
 }
 
 function PortfolioCard({
   p,
   total,
   contest,
+  bestPlace,
+  stake,
 }: {
   p: Portfolio;
   total: number;
   contest: ReviewContest | null;
+  bestPlace: number | null;
+  stake: ContestStake | null;
 }) {
   const diff = p.meanActual != null && p.meanProj != null ? p.meanActual - p.meanProj : null;
+  const contestName = contest?.name ?? (contest ? `Contest ${contest.key}` : null);
   return (
-    <section className="card flex flex-col gap-4 p-4" aria-label="Portfolio">
-      <h2 className="t-sentence font-semibold">Portfolio</h2>
+    <section className="card flex flex-col gap-4 p-4" aria-label="Lineups this app built">
+      <div className="flex flex-col gap-1">
+        <h2 className="t-sentence font-semibold">Lineups this app built</h2>
+        <p className="t-caption text-muted-foreground">
+          Best, median, and worst are these lineups.
+          {contestName
+            ? ` Selected contest: ${contestName}${contest ? `, ${contest.entries.toLocaleString("en-US")} entries` : ""}.`
+            : ""}
+        </p>
+        {stake ? (
+          <p className="t-sentence">{stakeSentence(stake)}</p>
+        ) : contest ? (
+          <p className="t-caption text-muted-foreground">The prize chart for this contest did not load.</p>
+        ) : null}
+      </div>
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-7">
-        <Stat label="Best" value={fixed(p.best, 2)} />
+        <Stat
+          label="Best"
+          value={fixed(p.best, 2)}
+          note={
+            bestPlace != null && contest
+              ? `${bestPlace.toLocaleString("en-US")} of ${contest.entries.toLocaleString("en-US")}`
+              : undefined
+          }
+        />
         <Stat label="Median" value={fixed(p.median, 2)} />
         <Stat label="Worst" value={fixed(p.worst, 2)} />
         <Stat label="Mean actual" value={fixed(p.meanActual, 2)} note={`${signedFixed(diff, 2)} vs projected`} />
         <Stat label="Mean projected" value={fixed(p.meanProj, 2)} />
         <Stat
-          label="Top 1%"
+          label="Inside the top 1%"
           value={p.top1Count == null ? dash : String(p.top1Count)}
-          note={
-            !contest ? "no contest file" : contest.top1Score == null ? "API load; no top-1% line" : `at or above ${fixed(contest.top1Score, 2)}`
-          }
+          note={top1Note(contest, stake)}
         />
         <Stat
-          label="Cash"
-          value={p.cashCount == null ? dash : String(p.cashCount)}
-          note={contest?.cashScore != null ? `at or above ${fixed(contest.cashScore, 2)}` : "no contest file"}
+          label="Would have cashed"
+          value={
+            stake?.net != null
+              ? signedMoney(stake.net)
+              : stake
+                ? money(stake.prizes)
+                : p.cashCount == null
+                  ? dash
+                  : String(p.cashCount)
+          }
+          valueClass={
+            stake?.net == null ? undefined : stake.net > 0 ? "text-edge-pos" : stake.net < 0 ? "text-edge-neg" : undefined
+          }
+          note={
+            stake?.prizes != null && stake.entryCost != null
+              ? `${money(stake.prizes)} won, ${money(stake.entryCost)} in entries`
+              : cashNote(contest)
+          }
         />
       </div>
       <p className="t-caption text-muted-foreground">
-        {p.graded} of {total} mass lineups graded
-        {p.incomplete ? `, ${p.incomplete} incomplete (a slot has no actual)` : ""}
+        {p.graded} of {total} lineups have a score
+        {p.incomplete ? `, ${p.incomplete} incomplete (a slot has no actual)` : ""}.
       </p>
     </section>
   );
@@ -435,7 +514,13 @@ export function SlateReview({
             active={contest}
             hrefFor={(key) => `${base}/review?contest=${key}`}
           />
-          <PortfolioCard p={summary} total={data.totalLineups} contest={loaded ? contest : null} />
+          <PortfolioCard
+            p={summary}
+            total={data.totalLineups}
+            contest={loaded ? contest : null}
+            bestPlace={loaded ? data.bestPlace : null}
+            stake={loaded ? data.stake : null}
+          />
           {accuracy ? <AccuracyCard acc={accuracy} lineups={lineupAcc} /> : null}
           {loaded ? (
             <>

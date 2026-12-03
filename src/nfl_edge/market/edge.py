@@ -151,7 +151,16 @@ def _price(v, default: int) -> tuple[int, bool]:
     return (default, True) if v is None else (int(v), False)
 
 
-def snapshot_edges(draws: pl.DataFrame, snap: dict, c: dict) -> list[dict]:
+def calibrate_prob(p: float, beta: float) -> float:
+    """Symmetric logit-temperature scaling: sigmoid(beta * logit(p))."""
+    if beta == 1.0:
+        return float(p)
+    p_clamped = float(np.clip(p, 1e-4, 1.0 - 1e-4))
+    z = float(beta) * float(np.log(p_clamped / (1.0 - p_clamped)))
+    return float(1.0 / (1.0 + np.exp(-z)))
+
+
+def snapshot_edges(draws: pl.DataFrame, snap: dict, c: dict, prob_beta: float = 1.0) -> list[dict]:
     """Six edge rows for one game at one market snapshot. Pure; `draws` needs home_pts/away_pts.
 
     Markets whose line is null are skipped. Null prices fall back to `c['default_price']`.
@@ -175,7 +184,7 @@ def snapshot_edges(draws: pl.DataFrame, snap: dict, c: dict) -> list[dict]:
             continue
         line = float(line)
         win, push, _lose = outcome_probs(arr, line)
-        p_a = conditional_prob(win, push)
+        p_a = calibrate_prob(conditional_prob(win, push), prob_beta)
         pr_a, _ = _price(odds_a, default)
         pr_b, _ = _price(odds_b, default)
         m_a, hold = devig_two_way(pr_a, pr_b)
@@ -231,6 +240,18 @@ def run(run_id: str, recompute: bool = False) -> dict:
     pg = load_proj_games(run_id)
     if pg.is_empty():
         raise RuntimeError(f"run {run_id} has no proj_games rows")
+    prob_beta = 1.0
+    if c.get("prob_calibration", False):
+        run_meta = read_sql("select season, week from model.sim_runs where run_id = %s", (run_id,))
+        if not run_meta.is_empty():
+            from ..results.game_grades import calibration_beta_for_week
+
+            r0 = run_meta.row(0, named=True)
+            prob_beta = calibration_beta_for_week(
+                int(r0["season"]),
+                int(r0["week"]),
+                float(c.get("prob_calibration_k_games", 60.0)),
+            )
     snaps = load_snapshots(pg["game_id"].to_list())
     rows: list[dict] = []
     parity_checked = parity_ok = 0
@@ -242,7 +263,7 @@ def run(run_id: str, recompute: bool = False) -> dict:
         margin = (d["home_pts"] - d["away_pts"]).to_numpy().astype(float)
         matched = False
         for s in snaps.filter(pl.col("game_id") == g["game_id"]).iter_rows(named=True):
-            rows.extend(snapshot_edges(d, s, c))
+            rows.extend(snapshot_edges(d, s, c, prob_beta=prob_beta))
             if (g["market_spread"] is not None and s["spread_line"] is not None
                     and float(s["spread_line"]) == float(g["market_spread"]) and not matched):
                 matched = True

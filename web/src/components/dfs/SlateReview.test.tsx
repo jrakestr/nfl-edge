@@ -43,7 +43,15 @@ const lineup: ReviewLineup = {
   entries: [{ contestKey: 1, rank: 12, points: 99, cashed: true, winnings: 5 }],
 };
 
-const CONTEST = { key: 1, name: "NFL $6K Huddle", entries: 1426, placesPaid: 300, top1Score: 90, cashScore: 80 };
+const CONTEST = {
+  key: 1,
+  name: "NFL $6K Huddle [150 Entry Max]",
+  entries: 1426,
+  placesPaid: 300,
+  top1Score: 90,
+  top1Rank: 14,
+  cashScore: 80,
+};
 
 function data(over: Partial<ReviewData> = {}): ReviewData {
   return {
@@ -56,6 +64,15 @@ function data(over: Partial<ReviewData> = {}): ReviewData {
     facts,
     contests: [CONTEST],
     contest: CONTEST,
+    bestPlace: 12,
+    stake: {
+      prizes: 47.5,
+      entryFee: 0.5,
+      maxEntries: 150,
+      entryCost: 75,
+      net: -27.5,
+      top1Prize: 3,
+    },
     contestPlayers: [
       ...NAMES.map((name, i) => ({ name, position: null, own: i === 0 ? 0.4 : 0.05, top1Rate: 0.1, fpts: 11 })),
       { name: "Missed Guy", position: "RB", own: 0.03, top1Rate: 0.3, fpts: 45 },
@@ -68,15 +85,22 @@ describe("SlateReview", () => {
   it("shows only the empty state when scores are unpublished", () => {
     render(<SlateReview data={null} week={6} site="dk" slate="main" />);
     expect(screen.getByText("Scores unpublished")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Portfolio")).toBeNull();
+    expect(screen.queryByLabelText("Lineups this app built")).toBeNull();
     expect(screen.queryByLabelText("Chalk")).toBeNull();
     expect(screen.queryByLabelText("Lineups")).toBeNull();
   });
 
   it("renders portfolio, panels, and the lineup drawer for a populated slate", () => {
     render(<SlateReview data={data()} week={6} site="dk" slate="main" />);
-    const portfolio = screen.getByLabelText("Portfolio");
-    expect(within(portfolio).getByText("1 of 2 mass lineups graded, 1 incomplete (a slot has no actual)", { exact: false })).toBeInTheDocument();
+    const portfolio = screen.getByLabelText("Lineups this app built");
+    expect(within(portfolio).getByText("Best, median, and worst are these lineups.", { exact: false })).toBeInTheDocument();
+    expect(within(portfolio).getByText("12 of 1,426")).toBeInTheDocument();
+    expect(within(portfolio).getByText(/Entering all 150 at \$0\.50 costs \$75\.00/)).toBeInTheDocument();
+    expect(within(portfolio).getByText(/These lineups would have won \$47\.50/)).toBeInTheDocument();
+    expect(within(portfolio).getByText("−$27.50")).toBeInTheDocument();
+    expect(within(portfolio).getByText("$47.50 won, $75.00 in entries")).toBeInTheDocument();
+    expect(within(portfolio).getByText("14th place scored 90.00 and paid $3.00")).toBeInTheDocument();
+    expect(within(portfolio).getByText("1 of 2 lineups have a score, 1 incomplete (a slot has no actual).", { exact: false })).toBeInTheDocument();
     expect(within(portfolio).getAllByText("99.00").length).toBeGreaterThan(0);
     expect(screen.getByLabelText("Chalk")).toBeInTheDocument();
     expect(screen.getByLabelText("Low-owned hits")).toBeInTheDocument();

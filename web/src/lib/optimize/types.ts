@@ -1,3 +1,5 @@
+import { OPTIMIZER_V2_ENABLED } from "@/lib/config";
+
 export type OptPos = "QB" | "RB" | "WR" | "TE" | "DST";
 
 export type OptPlayer = {
@@ -23,6 +25,7 @@ export type OptPlayer = {
   homeAway?: "home" | "away" | null;
   marketTotal?: number | null;
   marketSpread?: number | null;
+  marketLineIsFair?: boolean;
   kickoffWindow?: "early" | "afternoon" | "primetime" | null;
   elevated?: boolean;
   elevatedReason?: string | null;
@@ -52,10 +55,14 @@ export type GameScriptKind = "shootout" | "control" | "grind" | "fade";
 
 export type ShowdownScriptKind = "shootout" | "home_control" | "away_control" | "defensive";
 
+export type ScriptMode = "smart" | "hard" | "soft";
+
 export type GameStance = {
   gameId: string;
   script: GameScriptKind;
   team?: string | null;
+  /** Optional per-card Hard/Soft override; undefined follows `SolveControls.scriptMode`. */
+  hard?: boolean;
 };
 
 export type SolveControls = {
@@ -72,12 +79,24 @@ export type SolveControls = {
   maxPerTeam: number;
   randomness: number;
   noQbVsDst: boolean;
+  /** Block RB + opposing DST in Classic lineups. */
+  noRbVsDst?: boolean;
+  /** Cap total players from any single game (Classic). */
+  maxPerGame?: number | null;
+  /** Cap total lineup projected ownership in percentage points (e.g. 125 = 125%). */
+  maxLineupOwn?: number | null;
+  /** Upside-vs-ownership leverage weight (>= 0). */
+  leverageWeight?: number;
+  /** Linear stack/QB-anchored correlation weight from sim player_correlations (>= 0). */
+  corrWeight?: number;
   flexEligible: FlexEligible;
   posBounds?: Partial<Record<FlexPos, PosBound>>;
   locks: string[];
   excludes: string[];
   stackIds: string[];
   requireStack: boolean;
+  /** Global Hard/Soft script mode (smart = shootout Hard, control/grind/fade Soft). */
+  scriptMode?: ScriptMode;
   /** Per-game hand-built script stances for Classic slates. */
   gameScripts?: GameStance[];
   /** Single-game script stance for Showdown slates. */
@@ -97,6 +116,7 @@ export const DEFAULT_CLASSIC: SolveControls = {
   maxPerTeam: 4,
   randomness: 0,
   noQbVsDst: true,
+  noRbVsDst: OPTIMIZER_V2_ENABLED,
   flexEligible: { ...DEFAULT_FLEX },
   locks: [],
   excludes: [],
@@ -110,6 +130,7 @@ export const DEFAULT_SHOWDOWN: SolveControls = {
   stackN: 0,
   bringBack: 0,
   noQbVsDst: false,
+  noRbVsDst: false,
   maxPerTeam: 5,
 };
 

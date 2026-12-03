@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { PropDetail } from "@/components/prop/PropDetail";
 import { CURRENT_SEASON } from "@/lib/config";
-import { gameById, playerById, positionPeersForRun } from "@/lib/queries/players";
+import { gameById, playerById } from "@/lib/queries/players";
 import {
   matchupRows,
   playerCorrs,
@@ -37,42 +37,34 @@ export default async function PropPage({ params }: PageProps<"/props/[game]/[pla
   ]);
   const season = ctx?.season ?? CURRENT_SEASON;
   const week = ctx?.week ?? openWeek;
+  const opp = ctx && header?.latest_team ? (header.latest_team === ctx.home ? ctx.away : ctx.home) : null;
   const runPromise = runForWeek(season, week);
-  const [run, weekLog, actualRows, games, fairs, news] = await Promise.all([
+  const fairsPromise = runPromise.then((ready) => (ready ? playerFairProps(ready.run_id, player) : []));
+  const gatedPromise = Promise.all([runPromise, fairsPromise]).then(([ready, fairs]) => {
+    if (fairs.length === 0) return null;
+    return Promise.all([
+      playerLog(player, 20),
+      ready ? playerCorrs(ready.run_id, player) : Promise.resolve([]),
+      matchupRows(header?.latest_team ?? null, opp, season, week),
+      ctx ? propTimeline(ctx.season, ctx.week, player, fairs[0]!.stat) : Promise.resolve([]),
+    ]);
+  });
+  const [run, weekLog, actualRows, games, fairs, news, usage, defense, fptsHist, gated] = await Promise.all([
     runPromise,
     playerWeekLog(player, season, week),
     playerFptsActual(player),
     playerWeekGames(player, season, header?.latest_team ?? null),
-    runPromise.then((ready) => (ready ? playerFairProps(ready.run_id, player) : [])),
+    fairsPromise,
     playerNews(player),
-  ]);
-  const opp = ctx && header?.latest_team ? (header.latest_team === ctx.home ? ctx.away : ctx.home) : null;
-  const [usage, defense, fptsHist, peers] = await Promise.all([
     playerUsage(player, season, week),
     defenseVsPosition(season, week, opp, header?.position ?? null),
-    run ? propHistogram(run.run_id, player, "fpts_ppr") : Promise.resolve(null),
-    run ? positionPeersForRun(run.run_id, player) : Promise.resolve([]),
+    runPromise.then((ready) => (ready ? propHistogram(ready.run_id, player, "fpts_ppr") : null)),
+    gatedPromise,
   ]);
   const histByStat: Record<string, Hist | null> = {};
-  let log: Awaited<ReturnType<typeof playerLog>> = [];
-  let corrs: Awaited<ReturnType<typeof playerCorrs>> = [];
-  let matchup: Awaited<ReturnType<typeof matchupRows>> = [];
-  let timeline: Awaited<ReturnType<typeof propTimeline>> = [];
-  if (fairs.length > 0) {
-    const first = fairs[0]!;
-    const [gameLog, corrRows, matchupRowsFor, snaps] = await Promise.all([
-      playerLog(player, 20),
-      run ? playerCorrs(run.run_id, player) : Promise.resolve([]),
-      matchupRows(header?.latest_team ?? null, opp, season, week),
-      ctx ? propTimeline(ctx.season, ctx.week, player, first.stat) : Promise.resolve([]),
-    ]);
-    log = gameLog;
-    corrs = corrRows;
-    matchup = matchupRowsFor;
-    timeline = snaps;
-    for (const fair of fairs) {
-      histByStat[fair.stat] = fair.hist ?? null;
-    }
+  const [log, corrs, matchup, timeline] = gated ?? [[], [], [], []];
+  for (const fair of gated ? fairs : []) {
+    histByStat[fair.stat] = fair.hist ?? null;
   }
   return (
     <PropDetail
@@ -98,7 +90,7 @@ export default async function PropPage({ params }: PageProps<"/props/[game]/[pla
       fptsHist={fptsHist}
       opponent={opp}
       news={news}
-      peers={peers}
+      compareEnabled={Boolean(run)}
       basePath="/props"
     />
   );

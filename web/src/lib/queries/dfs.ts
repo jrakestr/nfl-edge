@@ -1,3 +1,5 @@
+import { cached, RUN_TTL, runTag } from "@/lib/cache";
+import { cache } from "react";
 import { sql } from "@/lib/db";
 import { settingsFromLineup, type DfsBuildSettings } from "@/lib/dfs-settings";
 import type { SlateCorr } from "@/lib/optimize/stack-suggestions";
@@ -15,7 +17,9 @@ export function slateId(season: number, week: number, slate: string): string {
 }
 
 /** Distinct ingested slate keys for the week (main first). Not a hardcoded trio. */
-export async function slatesForWeek(season: number, week: number, site: string): Promise<string[]> {
+export const slatesForWeek = cache(slatesForWeekQuery);
+
+async function slatesForWeekQuery(season: number, week: number, site: string): Promise<string[]> {
   const rows = await sql()`
     select slate from (
       select distinct substring(slate_id from '^[0-9]+_[0-9]+_(.+)$') as slate
@@ -39,6 +43,28 @@ export async function slateGameInfos(site: string, slateId: string): Promise<str
 }
 
 export async function dfsLineups(runId: string, site: string, slateId: string): Promise<DfsLineup[]> {
+  return (await dfsLineupsWithSettings(runId, site, slateId)).lineups;
+}
+
+/** Lineups plus the build settings stored on them, from one read of model.dfs_lineups. */
+export async function dfsLineupsWithSettings(
+  runId: string,
+  site: string,
+  slateId: string,
+): Promise<{ lineups: DfsLineup[]; settings: DfsBuildSettings | null }> {
+  const hit = await cached(
+    ["dfsLineups", runId, site, slateId],
+    () => dfsLineupsQuery(runId, site, slateId),
+    { tags: [runTag(runId)], revalidate: RUN_TTL },
+  );
+  return hit ?? { lineups: [], settings: null };
+}
+
+async function dfsLineupsQuery(
+  runId: string,
+  site: string,
+  slateId: string,
+): Promise<{ lineups: DfsLineup[]; settings: DfsBuildSettings | null } | null> {
   const rows = await sql()`
     select lineup_id, salary_used, stack, construction,
            proj_fpts::float8 as proj_fpts,
@@ -48,7 +74,8 @@ export async function dfsLineups(runId: string, site: string, slateId: string): 
     from model.dfs_lineups
     where run_id = ${runId}::uuid and site = ${site} and slate_id = ${slateId}
     order by sim_win_pct desc nulls last, proj_fpts desc nulls last, lineup_id`;
-  return rows.map((r) => {
+  const settings = rows.length ? settingsFromLineup(rows[0]?.lineup) : null;
+  const lineups = rows.map((r) => {
     const lu = (r.lineup ?? {}) as { players?: unknown };
     return DfsLineupSchema.parse({
       lineup_id: String(r.lineup_id),
@@ -61,6 +88,8 @@ export async function dfsLineups(runId: string, site: string, slateId: string): 
       players: lu.players ?? [],
     });
   });
+  if (lineups.length === 0) return null;
+  return { lineups, settings };
 }
 
 export async function dfsSettings(
@@ -77,6 +106,19 @@ export async function dfsSettings(
 }
 
 export async function dfsExposure(runId: string, site: string, slateId: string): Promise<DfsExposure[]> {
+  return (
+    (await cached(["dfsExposure", runId, site, slateId], () => dfsExposureQuery(runId, site, slateId), {
+      tags: [runTag(runId)],
+      revalidate: RUN_TTL,
+    })) ?? []
+  );
+}
+
+async function dfsExposureQuery(
+  runId: string,
+  site: string,
+  slateId: string,
+): Promise<DfsExposure[] | null> {
   const rows = await sql()`
     select e.player_id,
            coalesce(p.display_name, e.player_id) as name,
@@ -97,7 +139,8 @@ export async function dfsExposure(runId: string, site: string, slateId: string):
       on s.site = e.site and s.slate_id = e.slate_id and s.player_id = e.player_id
     where e.run_id = ${runId}::uuid and e.site = ${site} and e.slate_id = ${slateId}
     order by e.leverage desc nulls last, e.own_ours desc nulls last`;
-  return rows.map((r) => DfsExposureSchema.parse(r));
+  const parsed = rows.map((r) => DfsExposureSchema.parse(r));
+  return parsed.length ? parsed : null;
 }
 
 /**
@@ -190,6 +233,17 @@ export async function slateActuals(
   return { byDkId, updatedAt, stale: Boolean(staleRows[0]?.stale) };
 }
 
+/** Every DraftKings name on any slate this week. Used to tell Jakobi Meyers from Dohnte Meyers. */
+export async function dkPlayerNames(site: string, season: number, week: number): Promise<string[]> {
+  const like = `${slateId(season, week, "")}%`;
+  const rows = await sql()`
+    select distinct on (lower(name)) name
+    from raw.dk_salaries
+    where site = ${site} and slate_id like ${like} and name is not null
+    order by lower(name)`;
+  return rows.flatMap((r) => (r.name ? [String(r.name)] : []));
+}
+
 export async function salaryLookup(site: string, slateId: string): Promise<Record<string, SalaryLookup>> {
   const rows = await sql()`
     select distinct on (lower(name)) name, team, position
@@ -210,6 +264,16 @@ export async function salaryLookup(site: string, slateId: string): Promise<Recor
 /** Same-game pairs where both endpoints are on this slate. One-way storage; caller resolves either column. */
 export async function slateCorrelations(runId: string, playerIds: string[]): Promise<SlateCorr[]> {
   if (playerIds.length === 0) return [];
+  const ids = [...playerIds].sort();
+  return (
+    (await cached(["slateCorrelations", runId, ids.join(",")], () => slateCorrelationsQuery(runId, ids), {
+      tags: [runTag(runId)],
+      revalidate: RUN_TTL,
+    })) ?? []
+  );
+}
+
+async function slateCorrelationsQuery(runId: string, playerIds: string[]): Promise<SlateCorr[]> {
   const rows = await sql()`
     select c.player_id_a, c.player_id_b, c.corr_dk::float8 as corr_dk
     from model.player_correlations c

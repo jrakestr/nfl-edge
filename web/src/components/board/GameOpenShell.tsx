@@ -1,15 +1,17 @@
 "use client";
 
-import type { ReactNode } from "react";
+import dynamic from "next/dynamic";
+import { useState, type ReactNode } from "react";
 import type { DrawerPlayer } from "@/lib/queries/players";
 import type { TeamInput } from "@/lib/team-input";
 import type { BoardRow, GameChecks, GameDetail, VerdictPayload } from "@/lib/types";
-import { GameDrawer } from "./GameDrawer";
-import { useGameOpen } from "./useGameOpen";
+import { useGameDrawerData, useGameOpen, useOpenGameParam } from "./useGameOpen";
+
+const GameDrawer = dynamic(() => import("./GameDrawer").then((m) => m.GameDrawer));
 
 /**
- * Owns drawer open/close for one game. The server passes that game's props from `?game=`;
- * the rest of the board stays a server tree.
+ * Owns drawer open/close. The server passes the props for the game in `?game=` on load;
+ * any other game opened later is fetched, so the board itself never re-renders.
  */
 export function GameOpenShell({
   openId,
@@ -37,24 +39,35 @@ export function GameOpenShell({
   children: ReactNode;
 }) {
   const setGame = useGameOpen();
+  const urlId = useOpenGameParam();
+  const fromServer = urlId != null && urlId === openId;
+  const fetched = useGameDrawerData(urlId, scheduleOnly ? null : runId, fromServer);
+  const data = fromServer
+    ? { row, verdict, checks, players, detail, teamInputs }
+    : (fetched ?? null);
+  const open = urlId != null && data?.row != null;
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
   return (
     <>
       {children}
-      <GameDrawer
-        row={row}
-        verdict={verdict}
-        checks={checks}
-        players={players}
-        detail={detail}
-        runCreatedAt={runCreatedAt}
-        runId={runId}
-        teamInputs={teamInputs}
-        scheduleOnly={scheduleOnly}
-        open={openId != null && row != null}
-        onOpenChange={(o) => {
-          if (!o) setGame(null);
-        }}
-      />
+      {mounted ? (
+        <GameDrawer
+          row={data?.row ?? null}
+          verdict={data?.verdict ?? null}
+          checks={data?.checks ?? null}
+          players={data?.players ?? []}
+          detail={data?.detail ?? null}
+          runCreatedAt={runCreatedAt}
+          runId={runId}
+          teamInputs={data?.teamInputs ?? {}}
+          scheduleOnly={scheduleOnly}
+          open={open}
+          onOpenChange={(o) => {
+            if (!o) setGame(null);
+          }}
+        />
+      ) : null}
     </>
   );
 }

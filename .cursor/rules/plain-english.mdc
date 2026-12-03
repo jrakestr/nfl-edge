@@ -1,0 +1,14 @@
+---
+description: Respond in plain, everyday English — never dump internal table names, phase codes, or HTTP/CLI jargon for the user to decode
+alwaysApply: true
+---
+
+# Plain English responses
+
+Write every reply, table, and summary in plain everyday English.
+
+- Explain **what happened**, **what is waiting**, and **what unblocks it** in normal words:
+  - Good: "BettingPros hit its daily download limit, so Week 10 prop odds couldn't be pulled yet. Paused the Week 10 simulation and DFS lineups until that limit resets tomorrow."
+  - Bad: "Deferred: Phase C (sim -> push-draws -> lines -> props -> dfs) stopped fail-closed on BettingPros HTTP 429 Limit Exceeded; raw.external_games absent."
+- Keep SQL schemas/table names (`raw.*`, `model.*`), internal phase labels (`Phase A/B/C`, `NO_SIM`), and protocol codes (`HTTP 429`, `fail-closed`) out of user-facing prose unless the user specifically asks about database internals or code.
+- Only include a file path or command when the user needs to open that file or run that command.

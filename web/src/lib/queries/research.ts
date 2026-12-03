@@ -1,3 +1,4 @@
+import { cached, RUN_TTL, weekTag } from "@/lib/cache";
 import { sql } from "@/lib/db";
 import { slateId } from "@/lib/queries/dfs";
 import {
@@ -25,6 +26,13 @@ export async function researchWeeks(season: number): Promise<number[]> {
 
 /** As-of player fields for one target week (built from weeks before it). Null when not built. */
 export async function researchBuild(season: number, week: number): Promise<ResearchBuild | null> {
+  return cached(["researchBuild", season, week], () => researchBuildQuery(season, week), {
+    tags: [weekTag(season, week)],
+    revalidate: RUN_TTL,
+  });
+}
+
+async function researchBuildQuery(season: number, week: number): Promise<ResearchBuild | null> {
   const rows = await sql()`
     select player_id, full_name, team, position, fields, built_at
     from model.research_fields
@@ -98,7 +106,7 @@ export async function slateLineupAudit(
 ): Promise<SlateAuditSnapshot> {
   const sid = slateId(season, week, slate);
 
-  const [runRows, jRows, salRows, newsRows] = await Promise.all([
+  const [runRows, jRows, salRows] = await Promise.all([
     sql()`
       select r.run_id::text as run_id
       from model.sim_runs r
@@ -121,34 +129,42 @@ export async function slateLineupAudit(
       where s.site = ${site} and s.slate_id = ${sid}
         and s.player_id is not null and s.roster_position != 'CPT'
       order by s.player_id, (s.roster_position = 'FLEX') asc`,
-    sql()`
-      select distinct on (n.player_id)
-             n.player_id, n.title
-      from raw.fantasypros_news n
-      where n.player_id is not null and n.title is not null
-      order by n.player_id, coalesce(n.created_at, n.first_seen_at) desc`,
   ]);
 
   const runId = runRows[0]?.run_id ? String(runRows[0].run_id) : null;
+  const newsIds = [
+    ...new Set([...salRows.map((r) => String(r.player_id)), ...jRows.map((r) => String(r.player_id))]),
+  ];
 
-  const [projRows, luRows] = runId
-    ? await Promise.all([
-        sql()`
-          select pp.player_id, pp.fpts_dk_mean::float8 as proj_dk_mean
-          from model.proj_players pp
-          where pp.run_id = ${runId}::uuid`,
-        sql()`
-          select l.lineup_id, l.salary_used,
-                 l.proj_fpts::float8 as proj_fpts,
-                 l.sim_win_pct::float8 as sim_win_pct,
-                 l.sim_roi::float8 as sim_roi,
-                 l.lineup
-          from model.dfs_lineups l
-          where l.run_id = ${runId}::uuid and l.site = ${site} and l.slate_id = ${sid}
-          order by l.sim_win_pct desc nulls last, l.proj_fpts desc nulls last, l.lineup_id
-          limit 50`,
-      ])
-    : [[], []];
+  const newsPromise = newsIds.length
+    ? sql()`
+        select distinct on (n.player_id)
+               n.player_id, n.title
+        from raw.fantasypros_news n
+        where n.player_id = any(${newsIds}) and n.title is not null
+        order by n.player_id, n.created_at desc`
+    : Promise.resolve([] as { player_id: string; title: string }[]);
+
+  const projPromise = runId
+    ? sql()`
+        select pp.player_id, pp.fpts_dk_mean::float8 as proj_dk_mean
+        from model.proj_players pp
+        where pp.run_id = ${runId}::uuid`
+    : Promise.resolve([] as { player_id: string; proj_dk_mean: number | null }[]);
+  const luPromise = runId
+    ? sql()`
+        select l.lineup_id, l.salary_used,
+               l.proj_fpts::float8 as proj_fpts,
+               l.sim_win_pct::float8 as sim_win_pct,
+               l.sim_roi::float8 as sim_roi,
+               l.lineup
+        from model.dfs_lineups l
+        where l.run_id = ${runId}::uuid and l.site = ${site} and l.slate_id = ${sid}
+        order by l.sim_win_pct desc nulls last, l.proj_fpts desc nulls last, l.lineup_id
+        limit 50`
+    : Promise.resolve([] as Record<string, unknown>[]);
+
+  const [newsRows, projRows, luRows] = await Promise.all([newsPromise, projPromise, luPromise]);
 
   const byPlayerJudgments: Record<string, Record<string, RawJudgment>> = {};
   let auditedAt: string | null = null;

@@ -91,6 +91,55 @@ describe("LineupCard", () => {
     expect(chip).not.toHaveTextContent("Jr");
   });
 
+  it("shows the first name when two players share a last name", () => {
+    const lineup: DfsLineup = {
+      ...SAMPLE,
+      players: SAMPLE.players.map((p) =>
+        p.slot === "WR3" ? { ...p, name: "Wan'Dale Robinson", dk_id: "wd" } : p,
+      ),
+    };
+    render(
+      <LineupCard
+        lineup={lineup}
+        positions={{ "bijan robinson": "RB", "wan'dale robinson": "WR" }}
+      />,
+    );
+    expect(screen.getByTitle("Bijan Robinson")).toHaveTextContent("Bijan Robinson");
+    expect(screen.getByTitle("Wan'Dale Robinson")).toHaveTextContent("Wan'Dale Robinson");
+    expect(screen.getByTitle("Wan'Dale Robinson")).toHaveTextContent("WR");
+  });
+
+  it("shows the first name when the other Robinson is on a different lineup", () => {
+    render(
+      <LineupCard
+        lineup={SAMPLE}
+        names={[...SAMPLE.players.map((p) => p.name), "Wan'Dale Robinson"]}
+        positions={{ "bijan robinson": "RB" }}
+      />,
+    );
+    expect(screen.getByTitle("Bijan Robinson")).toHaveTextContent("Bijan Robinson");
+    expect(screen.getByTitle("Jahmyr Gibbs")).toHaveTextContent("Gibbs");
+    expect(screen.getByTitle("Jahmyr Gibbs")).not.toHaveTextContent("Jahmyr");
+  });
+
+  it("shows the first name when another Meyers is on the DraftKings list", () => {
+    const lineup: DfsLineup = {
+      ...SAMPLE,
+      players: SAMPLE.players.map((p) =>
+        p.slot === "WR3" ? { ...p, name: "Jakobi Meyers", dk_id: "jm" } : p,
+      ),
+    };
+    render(
+      <LineupCard
+        lineup={lineup}
+        names={["Jakobi Meyers", "Dohnte Meyers"]}
+        positions={{ "jakobi meyers": "WR" }}
+      />,
+    );
+    expect(screen.getByTitle("Jakobi Meyers")).toHaveTextContent("Jakobi Meyers");
+    expect(screen.getByTitle("Jakobi Meyers")).toHaveTextContent("WR");
+  });
+
   it("FLEX shows the player's real position", () => {
     render(<LineupCard lineup={SAMPLE} positions={{ "bijan robinson": "RB" }} />);
     const flex = screen.getByTitle("Bijan Robinson");

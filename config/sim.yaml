@@ -35,7 +35,7 @@ priors:
   role_min_offense_pct: 0.10    # under this offensive snap share in each recent team game: no usage
   role_games: 3
   # External usage shrinkage (priors/external_usage.py), fit as-of on graded weeks < W only.
-  external_usage_blend: false   # off until the calibration.md OOS gate and operator OK
+  external_usage_blend: true    # OOS wk5-8 (57 games): wins beyond noise on RB/WR/TE carries, targets, yards & DK pts
   external_usage_k_weeks: 2.0
   external_usage_max_weight: 0.50
 team:
@@ -60,3 +60,5 @@ edge:
   flat_edge: 0.01          # |edge| below this is "flat" (design-system intensity ramp)
   strong_edge: 0.03        # design-system 100% intensity / verdict "clears"
   default_price: -110      # only when a snapshot has null odds; flagged in the verdict
+  prob_calibration: false  # market-free as-of logit temperature on model_prob (gate: walk-forward)
+  prob_calibration_k_games: 60  # sample-size shrink toward beta=1.0

@@ -30,6 +30,25 @@ export function lastName(name: string): string {
   return parts[end] ?? name;
 }
 
+function givenName(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const lastCount = lastName(name).split(/\s+/).length;
+  let end = parts.length - 1;
+  while (end > 0 && NAME_SUFFIX.has(parts[end].replaceAll(".", "").toLowerCase())) end -= 1;
+  return parts.slice(0, Math.max(0, end - lastCount + 1)).join(" ");
+}
+
+/** Last name, plus the first name when `names` has another player with that last name. */
+export function chipLabel(name: string, names: string[]): string {
+  const last = lastName(name);
+  const same = [...new Set(names.map((n) => n.trim()).filter((n) => lastName(n) === last))];
+  if (same.length < 2) return last;
+  const given = givenName(name);
+  const givenHits = same.filter((n) => givenName(n) === given);
+  if (given && givenHits.length < 2) return `${given} ${last}`;
+  return name;
+}
+
 export function stacksFromPlayers(
   players: DfsLineup["players"],
   teams: Record<string, string>,
@@ -60,6 +79,8 @@ export function LineupCard({
   slateId = "",
   actual = null,
   projLabel = "Proj",
+  names: namePool,
+  guardrailPills = [],
 }: {
   lineup: DfsLineup;
   teams?: Record<string, string>;
@@ -74,10 +95,14 @@ export function LineupCard({
   slateId?: string;
   actual?: LineupActual | null;
   projLabel?: string;
+  /** Every player name on the slate. Shared last names show a first name. */
+  names?: string[];
+  guardrailPills?: string[];
 }) {
+  const names = namePool ?? lineup.players.map((p) => p.name);
   const bySlot = new Map(lineup.players.map((p) => [p.slot, p]));
   const stacks = stacksFromPlayers(lineup.players, teams);
-  const showdown = slate === "showdown" || lineup.players.some((p) => p.slot === "CPT");
+  const showdown = Boolean(slate?.startsWith("showdown")) || lineup.players.some((p) => p.slot === "CPT");
   const order = showdown ? SHOWDOWN_ORDER : SLOT_ORDER;
   const stale = lineup.players.some((p) => p.dk_id != null && staleDkIds.has(p.dk_id));
   const slotActual = new Map(
@@ -112,8 +137,8 @@ export function LineupCard({
               const pos = p ? positions[p.name.toLowerCase()] : undefined;
               const label = p
                 ? slot === "CPT"
-                  ? `CPT ${lastName(p.name)}`
-                  : lastName(p.name)
+                  ? `CPT ${chipLabel(p.name, names)}`
+                  : chipLabel(p.name, names)
                 : slot;
               return (
                 <span
@@ -187,6 +212,14 @@ export function LineupCard({
               </>
             )}
             {stacks.length ? stacks.map((s) => <StackChip key={s.team} {...s} />) : <StackChip />}
+            {guardrailPills.map((pill) => (
+              <span
+                key={pill}
+                className="rounded-sm bg-muted px-1.5 py-0.5 t-caption text-muted-foreground"
+              >
+                {pill}
+              </span>
+            ))}
             {stale ? <span className="t-caption text-warn">{REBUILD_PENDING}</span> : null}
             {runId && slateId && lineup.players.length ? (
               <Button

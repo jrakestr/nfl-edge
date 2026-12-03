@@ -604,7 +604,7 @@ def _side_line(side: dict) -> float | None:
         ) from None
 
 
-def _prop_line(prop: dict) -> tuple[float, int | None, int | None] | None:
+def _prop_line(prop: dict) -> tuple[float, int | None, int | None] | str | None:
     over = prop.get("over") if isinstance(prop.get("over"), dict) else {}
     under = prop.get("under") if isinstance(prop.get("under"), dict) else {}
     over_line = _side_line(over)
@@ -612,9 +612,7 @@ def _prop_line(prop: dict) -> tuple[float, int | None, int | None] | None:
     if over_line is None and under_line is None:
         return None
     if over_line is not None and under_line is not None and over_line != under_line:
-        raise BettingProsError(
-            f"consensus_line over {over_line} != under {under_line}; nothing written"
-        )
+        return f"split_line ({over_line} != {under_line})"
     line = over_line if over_line is not None else under_line
     over_odds = parse_odds(over.get("consensus_odds")) if over_line is not None else None
     under_odds = parse_odds(under.get("consensus_odds")) if under_line is not None else None
@@ -667,9 +665,12 @@ def map_props(body: dict, known_stats, fp_map: dict[str, str]) -> dict:
             raise BettingProsError("participant.name is missing; nothing written")
         player = str(name).strip()
         priced = _prop_line(prop)
-        if priced is None:
+        if priced is None or isinstance(priced, str):
             unmatched.append({
-                "player": player, "fp_id": fp_id, "reason": "consensus_line", "stat": stat,
+                "player": player,
+                "fp_id": fp_id,
+                "reason": priced or "consensus_line",
+                "stat": stat,
             })
             continue
         line, over_odds, under_odds = priced
@@ -693,12 +694,14 @@ def map_props(body: dict, known_stats, fp_map: dict[str, str]) -> dict:
         raise BettingProsError(f"no market name matched a fair stat ({labels}); nothing written")
     if not mapped and all(u["reason"] == "consensus_line" for u in unmatched):
         raise BettingProsError("consensus_line is missing; nothing written")
-    seen: dict[tuple, dict] = {}
+    seen: dict[tuple, dict | None] = {}
     for row in mapped:
         key = (row["player_id"], row["stat"])
-        prev = seen.get(key)
-        if prev is None:
+        if key not in seen:
             seen[key] = row
+            continue
+        prev = seen[key]
+        if prev is None:
             continue
         same = (
             prev["line"] == row["line"]
@@ -706,11 +709,16 @@ def map_props(body: dict, known_stats, fp_map: dict[str, str]) -> dict:
             and prev["under_odds"] == row["under_odds"]
         )
         if not same:
-            raise BettingProsError(
-                f"duplicate {row['player_name']} {row['stat']}; nothing written"
-            )
+            seen[key] = None
+            unmatched.append({
+                "player": row["player_name"],
+                "fp_id": row["fp_id"],
+                "reason": f"duplicate ({row['stat']})",
+                "stat": row["stat"],
+            })
+    clean = [row for row in seen.values() if row is not None]
     return {
-        "mapped": list(seen.values()),
+        "mapped": clean,
         "unmatched": unmatched,
         "rejected_markets": [
             {"market": k, "n": n}

@@ -1,0 +1,17 @@
+---
+description: Full data pull before any sim on update/catch-up requests
+alwaysApply: true
+---
+
+# Update before sim
+
+When the user says "update", "update all stats", "catch up", or asks for a
+weekly refresh: read and follow `.cursor/skills/week-sync/SKILL.md` (and
+`docs/ops.md#update--catch-up`) in order.
+
+Hard rule: never run `nfl-edge sim` until nflverse ingest, FantasyPros
+(status, injury-reports, projections, rankings, news, points as listed),
+BettingPros `--api`, odds, DK salaries, and ESPN are done for the target week.
+
+A partial pull (skipped FantasyPros or BettingPros) is a failure. Name what is
+missing. Do not sim "and pull the rest after."

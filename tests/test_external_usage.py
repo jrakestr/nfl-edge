@@ -95,7 +95,9 @@ def test_apply_external_usage_preserves_invariants_and_zeroed_players():
     # Ruled-out / zeroed rb2 stays strictly 0.0 even though external feeds project touches
     assert by["rb2"]["carry_share"] == 0.0
     assert by["rb2"]["target_share"] == 0.0
-    # QB target shares remain strictly 0.0
+    # QB carry share stays anchored at our calibrated rate and QB target shares remain strictly 0.0
+    assert by["qb1"]["carry_share"] == pytest.approx(0.10)
+    assert by["qb1"]["rz_carry_share"] == pytest.approx(0.10)
     assert by["qb1"]["target_share"] == 0.0
     assert by["qb1"]["rz_target_share"] == 0.0
     # Lead back rb1 carry share increases toward the workhorse external projection

@@ -49,7 +49,7 @@ def fit_weights(
     out: dict[str, dict[str, float]] = {}
 
     for channel, positions, our_col, act_col, fp_col, ngs_col in (
-        ("carry", ("QB", "RB"), "our_car_sh", "act_car_sh", "fp_car_sh", "ngs_car_sh"),
+        ("carry", ("RB",), "our_car_sh", "act_car_sh", "fp_car_sh", "ngs_car_sh"),
         ("target", ("RB", "WR", "TE"), "our_tgt_sh", "act_tgt_sh", "fp_tgt_sh", "ngs_tgt_sh"),
     ):
         sub = df.filter(pl.col("position").is_in(positions))
@@ -117,11 +117,11 @@ def apply_external_usage(
             on="player_id",
             how="left",
         ).with_columns(
-            pl.when(pl.col("player_id").is_in(list(ruled_out)))
+            pl.when((pl.col("position") == "QB") | pl.col("player_id").is_in(list(ruled_out)))
             .then(0.0)
             .otherwise(pl.col("rush_att").fill_null(0.0))
             .alias("_rush_att"),
-            pl.when(pl.col("player_id").is_in(list(ruled_out)))
+            pl.when((pl.col("position") == "QB") | pl.col("player_id").is_in(list(ruled_out)))
             .then(0.0)
             .otherwise(pl.col("rush_yds").fill_null(0.0))
             .alias("_rush_yds"),
@@ -198,12 +198,34 @@ def apply_external_usage(
     )
     ext_tgt = pl.when(t_den > 0).then(t_num / t_den).otherwise(pl.col("target_share"))
 
-    # Keep zeroed-out players at 0.0; blend active players and renormalize per team
-    alive_c = (pl.col("carry_share") > 0) & (~pl.col("player_id").is_in(list(ruled_out)))
-    alive_t = (pl.col("target_share") > 0) & (pl.col("position") != "QB") & (~pl.col("player_id").is_in(list(ruled_out)))
+    # Keep zeroed-out players at 0.0 and keep QB carry share anchored at our calibrated rate;
+    # blend non-QB carry shares within the remaining (1 - qb_carry_share) team budget.
+    is_qb = pl.col("position") == "QB"
+    orig_qb_car = pl.when(is_qb).then(pl.col("carry_share")).otherwise(0.0).sum().over("team")
+    orig_qb_rz_car = pl.when(is_qb).then(pl.col("rz_carry_share")).otherwise(0.0).sum().over("team")
 
-    new_car = pl.when(alive_c).then((1.0 - alpha_c) * pl.col("carry_share") + alpha_c * ext_car).otherwise(0.0)
-    new_rz_car = pl.when(alive_c).then((1.0 - alpha_c) * pl.col("rz_carry_share") + alpha_c * ext_car).otherwise(0.0)
+    alive_c = (pl.col("carry_share") > 0) & (~is_qb) & (~pl.col("player_id").is_in(list(ruled_out)))
+    alive_t = (pl.col("target_share") > 0) & (~is_qb) & (~pl.col("player_id").is_in(list(ruled_out)))
+
+    raw_car = pl.when(alive_c).then((1.0 - alpha_c) * pl.col("carry_share") + alpha_c * (1.0 - orig_qb_car) * ext_car).otherwise(0.0)
+    raw_rz_car = pl.when(alive_c).then((1.0 - alpha_c) * pl.col("rz_carry_share") + alpha_c * (1.0 - orig_qb_rz_car) * ext_car).otherwise(0.0)
+    non_qb_car_sum = raw_car.sum().over("team")
+    non_qb_rz_car_sum = raw_rz_car.sum().over("team")
+
+    new_car = (
+        pl.when(is_qb)
+        .then(pl.col("carry_share"))
+        .when(non_qb_car_sum > 0)
+        .then(raw_car * (1.0 - orig_qb_car) / non_qb_car_sum)
+        .otherwise(pl.col("carry_share"))
+    )
+    new_rz_car = (
+        pl.when(is_qb)
+        .then(pl.col("rz_carry_share"))
+        .when(non_qb_rz_car_sum > 0)
+        .then(raw_rz_car * (1.0 - orig_qb_rz_car) / non_qb_rz_car_sum)
+        .otherwise(pl.col("rz_carry_share"))
+    )
     new_tgt = pl.when(alive_t).then((1.0 - alpha_t) * pl.col("target_share") + alpha_t * ext_tgt).otherwise(0.0)
     new_rz_tgt = pl.when(alive_t).then((1.0 - alpha_t) * pl.col("rz_target_share") + alpha_t * ext_tgt).otherwise(0.0)
 
@@ -222,11 +244,46 @@ def apply_external_usage(
 
 
 def load_history(season: int, week: int) -> list[dict]:
-    """Per-player-week shares from graded weeks strictly before `week`."""
+    """Per-player-week shares from graded weeks strictly before `week` using strictly pre-kickoff snapshots."""
     if week <= 1:
         return []
     df = read_sql(
         """
+        with kick as (
+          select game_id,
+                 case when location = 'Neutral'
+                      then ((gameday::text || ' 00:00')::timestamp at time zone 'America/New_York')
+                      else ((gameday::text || ' ' || coalesce(nullif(gametime, ''), '23:59'))::timestamp at time zone 'America/New_York')
+                 end as kickoff_utc
+          from raw.schedules
+          where season = %s and game_type = 'REG' and week < %s
+        ),
+        fp_pre as (
+          select distinct on (s.week, s.player_id)
+                 s.week, s.player_id,
+                 (s.payload->>'rush_att')::float8 as rush_att,
+                 (s.payload->>'rec_rec')::float8 as rec
+          from raw.fantasypros_snapshots s
+          join model.player_proj_actual pa
+            on pa.season = s.season and pa.week = s.week and pa.player_id = s.player_id
+          join kick k on k.game_id = pa.game_id
+          where s.season = %s and s.endpoint = 'projections' and s.week < %s
+            and s.player_id is not null and s.fetched_at < k.kickoff_utc
+          order by s.week, s.player_id, s.fetched_at desc
+        ),
+        ngs_pre as (
+          select distinct on (ep.week, ep.player_id)
+                 ep.week, ep.player_id,
+                 ep.rush_yds::float8 as rush_yds,
+                 ep.rec_yds::float8 as rec_yds
+          from raw.external_players ep
+          join model.player_proj_actual pa
+            on pa.season = ep.season and pa.week = ep.week and pa.player_id = ep.player_id
+          join kick k on k.game_id = pa.game_id
+          where ep.season = %s and ep.source = 'nflgamesim' and ep.week < %s
+            and ep.player_id is not null and ep.ingested_at < k.kickoff_utc
+          order by ep.week, ep.player_id, ep.ingested_at desc
+        )
         select pa.week, pa.player_id, pa.team, pa.position,
                coalesce(pa.proj_targets, 0)::float8 as proj_targets,
                coalesce(pa.actual_targets, 0)::float8 as actual_targets,
@@ -237,52 +294,98 @@ def load_history(season: int, week: int) -> list[dict]:
                coalesce(ngs.rush_yds, 0)::float8 as ngs_rush_yds,
                coalesce(ngs.rec_yds, 0)::float8 as ngs_rec_yds
         from model.player_proj_actual pa
-        left join raw.external_players fp
-          on fp.source = 'fantasypros' and fp.season = pa.season
-          and fp.week = pa.week and fp.player_id = pa.player_id
-        left join raw.external_players ngs
-          on ngs.source = 'nflgamesim' and ngs.season = pa.season
-          and ngs.week = pa.week and ngs.player_id = pa.player_id
+        left join fp_pre fp on fp.week = pa.week and fp.player_id = pa.player_id
+        left join ngs_pre ngs on ngs.week = pa.week and ngs.player_id = pa.player_id
         where pa.season = %s and pa.week < %s
         """,
-        (season, week),
+        (season, week, season, week, season, week, season, week),
     )
     if df.is_empty():
         return []
+    non_qb = pl.col("position") != "QB"
+    our_nc = pl.when(non_qb).then(pl.col("proj_carries")).otherwise(0.0)
+    act_nc = pl.when(non_qb).then(pl.col("actual_carries")).otherwise(0.0)
+    fp_nc = pl.when(non_qb).then(pl.col("fp_rush_att")).otherwise(0.0)
+    ngs_nc = pl.when(non_qb).then(pl.col("ngs_rush_yds")).otherwise(0.0)
     tw = df.with_columns(
-        (pl.col("proj_carries") / pl.col("proj_carries").sum().over(["week", "team"])).fill_nan(0.0).alias("our_car_sh"),
-        (pl.col("actual_carries") / pl.col("actual_carries").sum().over(["week", "team"])).fill_nan(0.0).alias("act_car_sh"),
-        (pl.col("fp_rush_att") / pl.col("fp_rush_att").sum().over(["week", "team"])).fill_nan(0.0).alias("fp_car_sh"),
-        (pl.col("ngs_rush_yds") / pl.col("ngs_rush_yds").sum().over(["week", "team"])).fill_nan(0.0).alias("ngs_car_sh"),
+        (our_nc / our_nc.sum().over(["week", "team"])).fill_nan(0.0).alias("our_car_sh"),
+        (act_nc / act_nc.sum().over(["week", "team"])).fill_nan(0.0).alias("act_car_sh"),
+        (fp_nc / fp_nc.sum().over(["week", "team"])).fill_nan(0.0).alias("fp_car_sh"),
+        (ngs_nc / ngs_nc.sum().over(["week", "team"])).fill_nan(0.0).alias("ngs_car_sh"),
         (pl.col("proj_targets") / pl.col("proj_targets").sum().over(["week", "team"])).fill_nan(0.0).alias("our_tgt_sh"),
         (pl.col("actual_targets") / pl.col("actual_targets").sum().over(["week", "team"])).fill_nan(0.0).alias("act_tgt_sh"),
         (pl.col("fp_rec") / pl.col("fp_rec").sum().over(["week", "team"])).fill_nan(0.0).alias("fp_tgt_sh"),
         (pl.col("ngs_rec_yds") / pl.col("ngs_rec_yds").sum().over(["week", "team"])).fill_nan(0.0).alias("ngs_tgt_sh"),
-        (pl.col("fp_rush_att").sum().over(["week", "team"]) > 0).alias("has_fp"),
-        (pl.col("ngs_rush_yds").sum().over(["week", "team"]) > 0).alias("has_ngs"),
+        (fp_nc.sum().over(["week", "team"]) > 0).alias("has_fp"),
+        (ngs_nc.sum().over(["week", "team"]) > 0).alias("has_ngs"),
     )
     return tw.to_dicts()
 
 
 def load_external_week(season: int, week: int) -> pl.DataFrame:
-    """Pre-game external player projections for (season, week).
+    """Pre-kickoff external player projections for (season, week).
 
-    One row per (source, player_id): a source can carry the same player under two teams
-    (a mid-week release to FA), and a duplicate here would double the usage row downstream.
-    The latest ingested row wins.
+    FantasyPros reads from `raw.fantasypros_snapshots` (`fetched_at < kickoff`) so a post-game
+    backfill can never leak into a past-week sim or backtest; NFLGameSim reads from
+    `raw.external_players` (`ingested_at < kickoff`).
     """
     return read_sql(
         """
-        select distinct on (source, player_id)
-               source, player_id,
-               rush_att::float8 as rush_att,
-               rush_yds::float8 as rush_yds,
-               rec::float8 as rec,
-               rec_yds::float8 as rec_yds
-        from raw.external_players
-        where season = %s and week = %s and player_id is not null
-          and source in ('fantasypros', 'nflgamesim')
-        order by source, player_id, ingested_at desc nulls last
+        with kick as (
+          select home_team as team,
+                 case when location = 'Neutral'
+                      then ((gameday::text || ' 00:00')::timestamp at time zone 'America/New_York')
+                      else ((gameday::text || ' ' || coalesce(nullif(gametime, ''), '23:59'))::timestamp at time zone 'America/New_York')
+                 end as kickoff_utc
+          from raw.schedules where season = %s and week = %s and game_type = 'REG'
+          union all
+          select away_team as team,
+                 case when location = 'Neutral'
+                      then ((gameday::text || ' 00:00')::timestamp at time zone 'America/New_York')
+                      else ((gameday::text || ' ' || coalesce(nullif(gametime, ''), '23:59'))::timestamp at time zone 'America/New_York')
+                 end as kickoff_utc
+          from raw.schedules where season = %s and week = %s and game_type = 'REG'
+        ),
+        ros as (
+          select distinct gsis_id as player_id, team
+          from raw.rosters_weekly
+          where season = %s and week = %s and gsis_id is not null
+        ),
+        fp as (
+          select distinct on (s.player_id)
+                 'fantasypros'::text as source,
+                 s.player_id,
+                 (s.payload->>'rush_att')::float8 as rush_att,
+                 (s.payload->>'rush_yds')::float8 as rush_yds,
+                 (s.payload->>'rec_rec')::float8 as rec,
+                 (s.payload->>'rec_yds')::float8 as rec_yds
+          from raw.fantasypros_snapshots s
+          left join ros r on r.player_id = s.player_id
+          left join kick k on k.team = coalesce(r.team, s.team)
+          where s.season = %s and s.week = %s and s.endpoint = 'projections'
+            and s.player_id is not null
+            and (k.kickoff_utc is null or s.fetched_at < k.kickoff_utc)
+          order by s.player_id, s.fetched_at desc
+        ),
+        ngs as (
+          select distinct on (ep.player_id)
+                 'nflgamesim'::text as source,
+                 ep.player_id,
+                 ep.rush_att::float8 as rush_att,
+                 ep.rush_yds::float8 as rush_yds,
+                 ep.rec::float8 as rec,
+                 ep.rec_yds::float8 as rec_yds
+          from raw.external_players ep
+          left join ros r on r.player_id = ep.player_id
+          left join kick k on k.team = coalesce(r.team, ep.team)
+          where ep.season = %s and ep.week = %s and ep.source = 'nflgamesim'
+            and ep.player_id is not null
+            and (k.kickoff_utc is null or ep.ingested_at < k.kickoff_utc)
+          order by ep.player_id, ep.ingested_at desc
+        )
+        select * from fp
+        union all
+        select * from ngs
         """,
-        (season, week),
+        (season, week, season, week, season, week, season, week, season, week),
     )

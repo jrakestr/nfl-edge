@@ -6,6 +6,7 @@ already used. Week W reads the last row with season < S or (season = S and week 
 """
 from __future__ import annotations
 
+import os
 import re
 from collections import defaultdict
 
@@ -58,7 +59,10 @@ def plan_week(games: list[dict], ratings: dict[str, float], k: float
         home, away = game["home_team"], game["away_team"]
         r_home = base.get(home, 0.0)
         r_away = base.get(away, 0.0)
-        expected = float(game["mean_spread"]) + (r_home - r_away)
+        run_had_elo = bool(game.get("run_had_elo", False))
+        # Live runs with elo_k > 0 already baked (r_home - r_away) into mean_spread;
+        # bare backtest/k=0 runs did not, so add the rating gap only when run_had_elo is false.
+        expected = float(game["mean_spread"]) if run_had_elo else float(game["mean_spread"]) + (r_home - r_away)
         new_home, new_away = apply_update(
             r_home, r_away, float(game["actual_margin"]), expected, k,
         )
@@ -74,6 +78,7 @@ def plan_week(games: list[dict], ratings: dict[str, float], k: float
             "k": float(k),
             "rating_home_before": r_home,
             "rating_away_before": r_away,
+            "run_had_elo": run_had_elo,
         })
         delta[home] += new_home - r_home
         delta[away] += new_away - r_away
@@ -174,6 +179,7 @@ def write_rows(updates: list[dict], rows: list[dict]) -> tuple[int, int]:
             pl.col("k").cast(pl.Float64),
             pl.col("rating_home_before").cast(pl.Float64),
             pl.col("rating_away_before").cast(pl.Float64),
+            pl.col("run_had_elo").cast(pl.Boolean),
         )
         n_updates = upsert(frame, "model.elo_updates", UPDATE_KEY)
     if rows:
@@ -198,10 +204,14 @@ def _schedule() -> pl.DataFrame:
 def _projections() -> pl.DataFrame:
     return read_sql(
         """
-        select r.run_id::text as run_id, r.created_at, p.game_id, p.mean_spread::float8 as mean_spread
+        select r.run_id::text as run_id, r.created_at, p.game_id,
+               p.mean_spread::float8 as mean_spread,
+               coalesce(bool_or(abs(coalesce(ti.elo_rating, 0)) > 1e-9), false) as run_had_elo
         from model.sim_runs r
         join model.proj_games p on p.run_id = r.run_id
+        left join model.run_team_inputs ti on ti.run_id = r.run_id
         where p.mean_spread is not null
+        group by r.run_id, r.created_at, p.game_id, p.mean_spread
         """
     )
 
@@ -233,6 +243,7 @@ def attach_runs(schedule: list[dict], projections: list[dict]) -> list[dict]:
             "actual_margin": actual,
             "run_id": None if chosen is None else chosen["run_id"],
             "mean_spread": None if chosen is None else float(chosen["mean_spread"]),
+            "run_had_elo": False if chosen is None else bool(chosen.get("run_had_elo", False)),
         })
     return out
 
@@ -245,8 +256,13 @@ def load_games() -> list[dict]:
     return attach_runs(sched.to_dicts(), [] if proj.is_empty() else proj.to_dicts())
 
 
-def k_from_config() -> float:
-    return float(common.cfg().get("elo_k", 0.0))
+def k_from_config(c: dict | None = None) -> float:
+    """Active Elo step size. NFL_EDGE_ELO_K overrides config/sim.yaml for instant rollback."""
+    env = os.environ.get("NFL_EDGE_ELO_K")
+    if env is not None and env.strip() != "":
+        return float(env)
+    cfg = common.cfg() if c is None else c
+    return float(cfg.get("elo_k", 0.0))
 
 
 def store_k(k: float) -> None:
@@ -274,6 +290,26 @@ def write_week(season: int, week: int, k: float | None = None) -> dict:
     updates, rows, skipped = plan_week(games, load_ratings(season, week), k)
     n_updates, n_rows = write_rows(updates, rows)
     return {"k": k, "updates": n_updates, "ratings": n_rows, "skipped": skipped}
+
+
+def backfill_season(season: int, k: float | None = None) -> dict:
+    """Idempotent season backfill onto model.elo_updates and model.team_elo (upsert on PK)."""
+    k = k_from_config() if k is None else float(k)
+    games = [
+        g for g in load_games()
+        if g["season"] == season and g["actual_margin"] is not None
+    ]
+    seed = load_ratings(season, 1) if k > 0 else {}
+    updates, rows, skipped, _state = walk(games, k, seed)
+    n_updates, n_rows = write_rows(updates, rows)
+    return {
+        "season": season,
+        "k": k,
+        "games": len(games),
+        "updates": n_updates,
+        "ratings": n_rows,
+        "skipped": [s for s in skipped if s["reason"] != "no_score"],
+    }
 
 
 def run_gate() -> dict:

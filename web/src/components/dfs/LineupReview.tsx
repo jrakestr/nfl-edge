@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { exportSelectedLineups } from "@/lib/actions/dfs-export";
 import { uploadFilename } from "@/lib/dfs-upload";
 import type { CorrPair, DfsExposure, DfsLineup } from "@/lib/types";
@@ -73,6 +74,55 @@ function salaryBars(lineups: DfsLineup[]): { label: string; n: number }[] {
   }));
 }
 
+/** A short list renders every card. A long one keeps only the cards in view, measured as they land. */
+function LineupWindow({
+  lineups,
+  card,
+}: {
+  lineups: DfsLineup[];
+  card: (lineup: DfsLineup) => ReactNode;
+}) {
+  const virtual = lineups.length > 12;
+  const listRef = useRef<HTMLDivElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  useLayoutEffect(() => {
+    if (virtual) setScrollMargin(listRef.current?.offsetTop ?? 0);
+  }, [virtual, lineups.length]);
+  const virtualizer = useWindowVirtualizer({
+    count: virtual ? lineups.length : 0,
+    estimateSize: () => 172,
+    overscan: 4,
+    scrollMargin,
+    enabled: virtual,
+  });
+  if (!virtual) {
+    return (
+      <div className="flex flex-col gap-3">
+        {lineups.map((lu) => (
+          <div key={lu.lineup_id}>{card(lu)}</div>
+        ))}
+      </div>
+    );
+  }
+  const items = virtualizer.getVirtualItems();
+  const padTop = items.length > 0 ? items[0]!.start - scrollMargin : 0;
+  const padBottom = items.length > 0 ? virtualizer.getTotalSize() - items[items.length - 1]!.end : 0;
+  return (
+    <div ref={listRef}>
+      {padTop > 0 ? <div aria-hidden style={{ height: padTop }} /> : null}
+      {items.map((item) => {
+        const lu = lineups[item.index]!;
+        return (
+          <div key={lu.lineup_id} ref={virtualizer.measureElement} data-index={item.index} className="pb-3">
+            {card(lu)}
+          </div>
+        );
+      })}
+      {padBottom > 0 ? <div aria-hidden style={{ height: padBottom }} /> : null}
+    </div>
+  );
+}
+
 export function LineupReview({
   week,
   site,
@@ -92,6 +142,7 @@ export function LineupReview({
   actuals = {},
   actualsUpdatedAt = null,
   actualsStale = false,
+  salaryNames = [],
 }: {
   week: string;
   site: string;
@@ -111,8 +162,14 @@ export function LineupReview({
   actuals?: Record<string, DkActual>;
   actualsUpdatedAt?: string | null;
   actualsStale?: boolean;
+  /** DraftKings names for the week, so a last name shared on the slate is not shortened. */
+  salaryNames?: string[];
 }) {
   const router = useRouter();
+  const namePool = useMemo(
+    () => [...salaryNames, ...lineups.flatMap((l) => l.players.map((p) => p.name))],
+    [salaryNames, lineups],
+  );
   const present = useMemo(() => {
     const have = new Set(lineups.map((l) => l.construction ?? "mass"));
     return (["cash", "single", "mass"] as const).filter((id) => have.has(id));
@@ -315,29 +372,32 @@ export function LineupReview({
               <p className="t-caption">No lineups for this slate yet.</p>
             </>
           ) : (
-            sorted.map((lu) => (
-              <LineupCard
-                key={lu.lineup_id}
-                slate={slate}
-                lineup={lu}
-                teams={teams}
-                positions={positions}
-                staleDkIds={staleDkIds}
-                hideSimStats={method === "cash" || selfField}
-                actual={showActuals ? actualFor(lu, actuals) : null}
-                runId={runId}
-                slateId={sid}
-                selected={selected.has(lu.lineup_id)}
-                onToggle={() =>
-                  setSelected((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(lu.lineup_id)) next.delete(lu.lineup_id);
-                    else next.add(lu.lineup_id);
-                    return next;
-                  })
-                }
-              />
-            ))
+            <LineupWindow
+              lineups={sorted}
+              card={(lu) => (
+                <LineupCard
+                  slate={slate}
+                  lineup={lu}
+                  names={namePool}
+                  teams={teams}
+                  positions={positions}
+                  staleDkIds={staleDkIds}
+                  hideSimStats={method === "cash" || selfField}
+                  actual={showActuals ? actualFor(lu, actuals) : null}
+                  runId={runId}
+                  slateId={sid}
+                  selected={selected.has(lu.lineup_id)}
+                  onToggle={() =>
+                    setSelected((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(lu.lineup_id)) next.delete(lu.lineup_id);
+                      else next.add(lu.lineup_id);
+                      return next;
+                    })
+                  }
+                />
+              )}
+            />
           )}
         </section>
         <aside className="flex w-full shrink-0 flex-col gap-4 lg:w-[340px]">

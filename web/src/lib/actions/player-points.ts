@@ -26,5 +26,6 @@ export async function savePlayerDelta(input: PointEdit): Promise<PointEditResult
     throw e;
   }
   revalidatePath(`/week/${input.week}/players/${input.site}/${input.slate}`);
+  revalidatePath(`/week/${input.week}/optimize/${input.site}/${input.slate}`);
   return { ok: true };
 }

@@ -6,8 +6,9 @@
  * and unreachable from Vercel). Session mode keeps server-side prepared statements valid.
  * If it ever becomes the transaction pooler (port 6543), add `prepare: false` below.
  *
- * `max: 3` per instance and force-dynamic pages (16 rows a request) keep the pooler's small connection
- * budget mostly idle. The value of DATABASE_URL is never logged.
+ * Pages fire 6–9 queries at once through `Promise.all`; with fewer connections than that they
+ * queue. `PG_POOL_MAX` lowers it if concurrent instances crowd the session pooler's client limit.
+ * The value of DATABASE_URL is never logged.
  */
 import postgres, { type Sql } from "postgres";
 
@@ -15,12 +16,17 @@ declare global {
   var __nflEdgeSql: Sql | undefined;
 }
 
+function poolMax(): number {
+  const n = Number(process.env.PG_POOL_MAX);
+  return Number.isInteger(n) && n > 0 ? n : 6;
+}
+
 export function sql(): Sql {
   if (globalThis.__nflEdgeSql) return globalThis.__nflEdgeSql;
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set (web/.env.local locally, project env on Vercel)");
   const client = postgres(url, {
-    max: 3,
+    max: poolMax(),
     idle_timeout: 20,
     connect_timeout: 10,
     ssl: "require",

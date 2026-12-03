@@ -143,3 +143,81 @@ def test_refresh_fills_week1_finals_and_push():
     sfo = got["2026_01_SF_LA"]
     assert (sfo["actual_winner"], sfo["pick_winner_result"], sfo["margin_within_7"],
             sfo["ats_result"]) == ("SF", "incorrect", "no", "incorrect")
+
+
+def test_summary_table_paste_parses_newline_and_tabbed_rows():
+    paste = (
+        "Week 10 (pending):\n\n"
+        "Game\tKickoff\tSim\tPick\tP(home)\tSpread\tTotal\tATS\tTotal lean\n"
+        "WAS @ NYG\n11/12 20:15\n20.4–26.0\nNYG\n0.681\n−2.5\n41.5\nNYG\nover\n"
+        "KC @ ATL\n11/15 13:00\n25.0–22.4\nKC\n0.407\n+3.5\n45.5\nATL\nover\n"
+    )
+    assert G.is_table_paste(paste)
+    assert G.table_has_week_headers(paste)
+    parsed = G.parse_table(paste)
+    assert list(parsed) == [10] and len(parsed[10]) == 2
+
+    sched = pl.DataFrame([
+        {"game_id": "2026_10_WAS_NYG", "season": 2026, "week": 10,
+         "gameday": "2026-11-12", "gametime": "20:15",
+         "home_team": "NYG", "away_team": "WAS",
+         "home_score": None, "away_score": None, "result": None, "total": None},
+        {"game_id": "2026_10_KC_ATL", "season": 2026, "week": 10,
+         "gameday": "2026-11-15", "gametime": "13:00",
+         "home_team": "ATL", "away_team": "KC",
+         "home_score": None, "away_score": None, "result": None, "total": None},
+    ])
+    rows = G.build_table_rows(parsed[10], sched, 2026, 10)
+    nyg, atl = rows
+    assert (nyg["sim_away_pts"], nyg["sim_home_pts"], nyg["sim_margin_home"]) == ("20.4", "26.0", "5.6")
+    assert (nyg["market_spread_home"], nyg["market_total"]) == ("-2.5", "41.5")
+    assert (nyg["sim_pick_winner"], nyg["sim_ats_lean"], nyg["sim_total_lean"]) == ("NYG", "NYG", "over")
+    assert (nyg["edge_spread_home"], nyg["edge_total"], nyg["sim_p_home_win"]) == ("3.1", "4.9", "0.681")
+    assert nyg["market_ml_home"] == "" and nyg["market_ml_away"] == ""
+
+    assert (atl["sim_pick_winner"], atl["sim_ats_lean"], atl["sim_margin_home"]) == ("KC", "ATL", "-2.6")
+    assert atl["edge_spread_home"] == "0.9"
+
+    df = G._to_db_frame(rows)
+    assert df["market_ml_home"].to_list() == [None, None]
+    assert df["edge_ml_home"].to_list() == [None, None]
+
+    tabbed = (
+        "Game\tKickoff\tSim\tPick\tP(home)\tSpread\tTotal\tATS\tTotal lean\n"
+        "WAS @ NYG\t11/12 20:15\t20.4–26.0\tNYG\t0.681\t−2.5\t41.5\tNYG\tover\n"
+        "KC @ ATL\t11/15 13:00\t25.0–22.4\tKC\t0.407\t+3.5\t45.5\tATL\tover\n"
+    )
+    assert G.build_table_rows(G.parse_table(tabbed, default_week=10)[10], sched, 2026, 10) == rows
+
+
+def test_summary_table_fails_closed_on_contradictions_or_truncation():
+    sched = pl.DataFrame([
+        {"game_id": "2026_10_WAS_NYG", "season": 2026, "week": 10,
+         "gameday": "2026-11-12", "gametime": "20:15",
+         "home_team": "NYG", "away_team": "WAS",
+         "home_score": None, "away_score": None, "result": None, "total": None},
+    ])
+    truncated = (
+        "Week 10 (pending):\n"
+        "Game\tKickoff\tSim\tPick\tP(home)\tSpread\tTotal\tATS\tTotal lean\n"
+        "WAS @ NYG\n11/12 20:15\n20.4–26.0\nNYG\n0.681\n−2.5\n41.5\nNYG\n"
+    )
+    with pytest.raises(ValueError, match="multiple of 9"):
+        G.parse_table(truncated)
+
+    bad_pick = (
+        "Week 10 (pending):\n"
+        "Game\tKickoff\tSim\tPick\tP(home)\tSpread\tTotal\tATS\tTotal lean\n"
+        "WAS @ NYG\n11/12 20:15\n20.4–26.0\nWAS\n0.681\n−2.5\n41.5\nNYG\nover\n"
+    )
+    with pytest.raises(ValueError, match="contradicts sim"):
+        G.build_table_rows(G.parse_table(bad_pick)[10], sched, 2026, 10)
+
+    bad_ats = (
+        "Week 10 (pending):\n"
+        "Game\tKickoff\tSim\tPick\tP(home)\tSpread\tTotal\tATS\tTotal lean\n"
+        "WAS @ NYG\n11/12 20:15\n20.4–26.0\nNYG\n0.681\n−2.5\n41.5\nWAS\nover\n"
+    )
+    with pytest.raises(ValueError, match="ATS WAS contradicts"):
+        G.build_table_rows(G.parse_table(bad_ats)[10], sched, 2026, 10)
+
