@@ -149,6 +149,29 @@ def _props(ctx: Context) -> list[Step]:
     return [_step(*args)]
 
 
+def _freshness_gate(ctx: Context, run: Runner) -> None:
+    """Block lines and DFS when a gated input is stale.
+
+    The real CLI runner is the only one that reads the database. Tests and the
+    orchestrator pass another callable; the orchestrator applies the same gate
+    itself before it asks for these phases.
+    """
+    if run is not run_cli:
+        return
+    from .agents.freshness import enforce
+
+    blocked = [f for f in enforce(ctx.season, ctx.week) if f.action == "blocked"]
+    if not blocked:
+        return
+    parts = []
+    for flag in blocked:
+        if flag.age_min is None:
+            parts.append(f"{flag.kind} missing (limit {flag.threshold_min:.0f}m)")
+        else:
+            parts.append(f"{flag.kind} {flag.age_min:.0f}m > {flag.threshold_min:.0f}m")
+    raise PhaseFailed("stale inputs: " + ", ".join(parts))
+
+
 def _dfs(ctx: Context) -> list[Step]:
     if not ctx.slate:
         raise PhaseFailed("DFS runs one salary file; pick its slate")
@@ -173,13 +196,14 @@ def plan(phase: str, ctx: Context) -> list[Step]:
     if phase == "sim":
         return [Step(fn=_sim_step)]
     if phase == "lines":
-        return [_step("ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us",
+        return [Step(fn=_freshness_gate),
+                _step("ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us",
                       soft=True),
                 _step("lines", *ctx.sw())]
     if phase == "props":
         return _props(ctx)
     if phase == "dfs":
-        return _dfs(ctx)
+        return [Step(fn=_freshness_gate), *_dfs(ctx)]
     if phase == "refresh":
         return _refresh(ctx)
     if phase == "week-sync":
@@ -393,20 +417,47 @@ def _week_sync(ctx: Context, run: Runner) -> str | None:
         except StepFailed as e:
             push_err = e
             print(f"(soft) storage push-draws: {_last_line(e.output)}", flush=True)
-        run(["lines", *sw])
-        run(["props", *sw])
-        _sync_dfs(ctx, run)
+        if not _stale_board(ctx, run):
+            run(["lines", *sw])
+            run(["props", *sw])
+            _sync_dfs(ctx, run)
         if push_err is not None:
             raise PhaseFailed(f"draws were not uploaded: {_last_line(push_err.output)}")
         return run_id
+    stale = _stale_board(ctx, run)
     if not ready:
-        print("week-sync: sim skipped; board still priced on the current sim", flush=True)
-    else:
+        priced = "inputs are stale, so lines stay withheld" if stale else "board still priced on the current sim"
+        print(f"week-sync: sim skipped; {priced}", flush=True)
+    elif not stale:
         print("week-sync: no re-sim needed", flush=True)
-    run(["lines", *sw])
-    if bp_ok:
-        _soft(run, ["props", *sw])
+    if not stale:
+        run(["lines", *sw])
+        if bp_ok:
+            _soft(run, ["props", *sw])
     return None
+
+
+def _stale_board(ctx: Context, run: Runner) -> bool:
+    """True when the real CLI must not price lines or write lineups.
+
+    Tests pass another runner, so they still record the lines call. The orchestrator
+    applies the same rule before it asks for the lines and DFS phases.
+    """
+    if run is not run_cli:
+        return False
+    from .agents.freshness import enforce
+
+    blocked = [f for f in enforce(ctx.season, ctx.week) if f.action == "blocked"]
+    if not blocked:
+        return False
+    parts = []
+    for flag in blocked:
+        if flag.age_min is None:
+            parts.append(f"{flag.kind} missing (limit {flag.threshold_min:.0f}m)")
+        else:
+            parts.append(f"{flag.kind} {flag.age_min:.0f}m > {flag.threshold_min:.0f}m")
+    print("week-sync: stale inputs; lines and lineups withheld: " + ", ".join(parts), flush=True)
+    return True
 
 
 def chain(start: str, slates: list[str]) -> list[tuple[str, str | None]]:

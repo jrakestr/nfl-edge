@@ -31,6 +31,12 @@ runs pull inactives and re-sim when the injury check says so (see the table abov
 includes a full `ingest espn-league` (standings,
 scores, rosters, transactions). The LOC page button dispatches `loc.yml`, which is that pull alone.
 
+The daily card (`nfl-edge agent run`) is not on the Refresh cron. Game-day `*/30` slots are
+commented in `refresh.yml` because each one spends Odds API credits on top of the 20:00
+pull. Dispatch **Agent card** (`agent.yml`) for a revalidate, a full card, or a keep/drop.
+Turn the commented cron on only after the daily pause is lifted. Week sync withholds lines
+and lineups when odds, injuries, or the depth chart are past the freshness limit.
+
 Salary files come from the DK lobby: `nfl-edge dk-fetch` runs in every Refresh and in the
 salaries/DFS phases and pushes the files to private Supabase Storage. Draws reach the runner
 through Storage too: `nfl-edge storage push-draws --week W` after a sim on the Mac. A cloud sim

@@ -7,6 +7,9 @@ const PATHS = [
   { name: "Players", path: "/week/1/players/dk/main" },
   { name: "Props", path: "/props" },
   { name: "Optimize", path: "/week/1/optimize/dk/main" },
+  { name: "Card", path: "/card" },
+  { name: "Audit", path: "/audit" },
+  { name: "Debate", path: "/debate/00000000-0000-0000-0000-000000000000" },
 ] as const;
 
 test.beforeAll(() => {

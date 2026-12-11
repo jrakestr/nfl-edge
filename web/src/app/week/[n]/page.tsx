@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { WeekBoard } from "@/components/board/WeekBoard";
+import { FreshnessStrip, StaleBanner } from "@/components/coordination/FreshnessStrip";
 import { parseFilters } from "@/components/board/filters";
 import type { RunOption } from "@/components/board/RunBadge";
 import type { Density } from "@/components/board/PlainVerdictList";
@@ -13,6 +14,7 @@ import { topPlayersByGame } from "@/lib/queries/players";
 import { teamInputsForRun } from "@/lib/queries/team-inputs";
 import { trackRecord, weekScoreboard } from "@/lib/queries/results";
 import { newerRunExists, pickDefaultRun, runsForWeek, slateGameCount, weeksWithSchedule } from "@/lib/queries/runs";
+import { freshnessSnapshot } from "@/lib/queries/coordination";
 import { verdictsForRun } from "@/lib/queries/verdicts";
 import type { GameChecks, RunRow } from "@/lib/types";
 
@@ -73,7 +75,12 @@ export default async function WeekPage({ params, searchParams }: PageProps<"/wee
       ])
     : [[], await scheduleRows(season, week), new Map<string, GameChecks>(), {}, {}, null];
 
+  const snapshot = await freshnessSnapshot(season, week);
+
   return (
+    <>
+    <FreshnessStrip snapshot={snapshot} />
+    <StaleBanner snapshot={snapshot} />
     <WeekBoard
       season={season}
       week={week}
@@ -94,5 +101,6 @@ export default async function WeekPage({ params, searchParams }: PageProps<"/wee
       openGameDetail={openGameDetail}
       teamInputs={teamInputs}
     />
+    </>
   );
 }

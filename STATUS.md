@@ -1,5 +1,10 @@
 # Status
 
+## EdgeStack coordination layer (2026-12-10)
+- The daily card is `nfl-edge agent run`: freshness gate, one revalidation, then lines and DFS, then `ops.agent_card`. Stale inputs withhold. A published pick that flips writes `ops.event_log`. Spread and total gaps vs the market are `needs_human`, not a guess. Debates cap at 3 rounds (`src/nfl_edge/agents/`).
+- Web: `/card`, `/audit`, `/debate/[id]`, freshness badges and a STALE banner on the board, lineups, and workflow. Revalidate and keep/drop dispatch `agent.yml` behind the workflow password. Game-day `*/30` stays commented in `refresh.yml` (odds credits).
+- λ leverage (cash / balanced / gpp) is in `scripts/opto_projection_backtest.py` as `lev0`, `levmid`, `levhi`. It does not change `constructions.json`.
+
 ## Week sync on GitHub (2026-12-10)
 
 What changed: `.github/workflows/week-sync.yml` runs `nfl-edge phase week-sync` at the Phoenix checkpoints (Saturday 20:30 final sim, Sunday and Monday and Thursday 75 minutes before each kickoff window, Tuesday 09:00 grade, Wednesday 15:00 and Friday 12:00 injury reports). The phase grades finished weeks, refreshes this week's inputs, and sims 20,000 draws only when the change check says so or the Saturday run sets `WEEK_SYNC_FORCE_SIM`. A BettingPros HTTP 429 skips the sim and still runs lines on the stored sim. Lineups are 150 per salary file. Daily 20:00 Refresh is unchanged.
