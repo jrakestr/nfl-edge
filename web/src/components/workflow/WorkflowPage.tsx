@@ -4,7 +4,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { triggerRevalidate } from "@/lib/actions/card";
 import { triggerPhase, unlockWorkflow, uploadSalaryFile } from "@/lib/actions/workflow";
+import { FreshnessStrip, StaleBanner } from "@/components/coordination/FreshnessStrip";
+import type { FreshnessSnapshot } from "@/lib/queries/coordination";
 import { shortStampLocal } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
@@ -25,6 +28,7 @@ type Props = {
   runs: WorkflowRun[];
   slates: string[];
   changeCheck: ChangeCheck | null;
+  freshness?: FreshnessSnapshot | null;
 };
 
 type Notice = { ok: boolean; text: string } | null;
@@ -97,7 +101,7 @@ function Unlock({ onDone }: { onDone: () => void }) {
   );
 }
 
-export function WorkflowPage({ unlocked, season, week, runs, slates, changeCheck }: Props) {
+export function WorkflowPage({ unlocked, season, week, runs, slates, changeCheck, freshness }: Props) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [notice, setNotice] = useState<Notice>(null);
@@ -149,6 +153,27 @@ export function WorkflowPage({ unlocked, season, week, runs, slates, changeCheck
           8 PM Phoenix time. Week sync runs on its own at the kickoff checkpoints and grades Tuesday morning.
         </p>
       </header>
+
+      {freshness ? (
+        <section className="flex flex-col gap-3" aria-label="Freshness">
+          <FreshnessStrip snapshot={freshness} />
+          <StaleBanner snapshot={freshness} />
+          <Button
+            type="button"
+            className="h-11 w-fit px-3 t-body"
+            disabled={pending}
+            onClick={() => {
+              setNotice(null);
+              start(async () => {
+                const r = await triggerRevalidate(week);
+                setNotice(r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error });
+              });
+            }}
+          >
+            {pending ? "Starting…" : "Revalidate now"}
+          </Button>
+        </section>
+      ) : null}
 
       {notice ? (
         <p role="status" className={cn("t-body", notice.ok ? "text-foreground" : "text-destructive")}>

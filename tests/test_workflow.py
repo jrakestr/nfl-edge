@@ -97,7 +97,8 @@ def test_salaries_without_files_fails_with_a_reason(monkeypatch):
 
 def test_lines_plan_pulls_odds_softly_then_lines():
     steps = W.plan("lines", W.Context(2026, 7))
-    assert steps[0].args[:2] == ("ingest", "odds-api") and steps[0].soft
+    assert steps[0].fn is not None  # freshness gate; the real CLI enforces it
+    assert steps[1].args[:2] == ("ingest", "odds-api") and steps[1].soft
     assert list(steps[-1].args) == ["lines", "--season", "2026", "--week", "7"]
     assert not steps[-1].soft
 
@@ -279,6 +280,21 @@ class SyncRunner(FakeRunner):
         if args[0] == "ungraded-completed":
             return self.ungraded
         return self.out
+
+
+def test_week_sync_withholds_lines_when_the_cli_sees_stale_inputs(slates, sim_db, monkeypatch):
+    from nfl_edge.agents.contracts import StaleFlag
+
+    run = SyncRunner()
+    monkeypatch.setattr(W, "run_cli", run)
+    monkeypatch.setattr(
+        "nfl_edge.agents.freshness.enforce",
+        lambda season, week: [StaleFlag(
+            dataset_id="odds", kind="odds", age_min=20, threshold_min=10, action="blocked",
+        )],
+    )
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert not any(c[0] in ("lines", "props", "dfs") for c in run.calls)
 
 
 def test_week_sync_prices_the_board_without_a_sim_when_nothing_changed(slates, sim_db):

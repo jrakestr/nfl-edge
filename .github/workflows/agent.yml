@@ -1,0 +1,95 @@
+# EdgeStack card. Dispatch only until the operator turns the game-day cron on
+# (the schedule is commented in refresh.yml). Never print a secret.
+name: Agent card
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: revalidate, run, or decide
+        type: choice
+        required: true
+        default: revalidate
+        options: [revalidate, run, decide]
+      week:
+        description: Week (blank = the week being played)
+        type: string
+        default: ""
+      card_id:
+        description: "decide only: ops.agent_card id"
+        type: string
+        default: ""
+      decision:
+        description: "decide only: keep or drop"
+        type: choice
+        required: true
+        default: keep
+        options: [keep, drop]
+
+concurrency:
+  group: nfl-edge-agent
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+      FANTASY_PROS_API_KEY: ${{ secrets.FANTASY_PROS_API_KEY }}
+      ESPN_S2: ${{ secrets.ESPN_S2 }}
+      ESPN_SWID: ${{ secrets.ESPN_SWID }}
+      TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+      COMMAND: ${{ inputs.command }}
+      WEEK: ${{ inputs.week }}
+      CARD_ID: ${{ inputs.card_id }}
+      DECISION: ${{ inputs.decision }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          missing=""
+          for k in DATABASE_URL SUPABASE_URL SUPABASE_SERVICE_KEY ODDS_API_KEY FANTASY_PROS_API_KEY; do
+            [ -n "${!k}" ] || missing="$missing $k"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            exit 1
+          fi
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - run: uv sync --frozen
+      - run: uv run nfl-edge db migrate
+
+      - name: Resolve week
+        if: inputs.command != 'decide'
+        run: |
+          if [ -z "$WEEK" ]; then
+            WEEK=$(uv run python -c "from nfl_edge.workflow import board_week; print(board_week(2026) or '')" | tail -1 | tr -dc '0-9')
+          fi
+          if [ -z "$WEEK" ]; then echo "::error::No current week; enter one"; exit 1; fi
+          echo "WEEK=$WEEK" >> "$GITHUB_ENV"
+
+      - name: Revalidate
+        if: inputs.command == 'revalidate'
+        run: uv run nfl-edge agent revalidate --week "$WEEK"
+
+      - name: Run the card
+        if: inputs.command == 'run'
+        run: uv run nfl-edge agent run --week "$WEEK"
+
+      - name: Record a decision
+        if: inputs.command == 'decide'
+        run: |
+          if [ -z "$CARD_ID" ]; then echo "::error::card_id is required"; exit 1; fi
+          uv run nfl-edge agent decide --card-id "$CARD_ID" --decision "$DECISION"

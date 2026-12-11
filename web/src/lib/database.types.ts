@@ -2332,9 +2332,215 @@ export type Database = {
         }
         Relationships: []
       }
+
+      agent_card: {
+        Row: {
+          actual_fpts: number | null
+          basis: Json
+          clv_points: number | null
+          confidence: number | null
+          created_at: string
+          game_id: string | null
+          graded_at: string | null
+          id: string
+          kind: string
+          orchestration_run_id: string | null
+          outcome: number | null
+          owner_agent: string
+          payload: Json
+          pnl: number | null
+          reason: string | null
+          ref_key: string
+          run_id: string | null
+          season: number
+          slate: string | null
+          status: string
+          supersedes_id: string | null
+          week: number
+        }
+        Insert: {
+          actual_fpts?: number | null
+          basis?: Json
+          clv_points?: number | null
+          confidence?: number | null
+          created_at?: string
+          game_id?: string | null
+          graded_at?: string | null
+          id?: string
+          kind: string
+          orchestration_run_id?: string | null
+          outcome?: number | null
+          owner_agent?: string
+          payload: Json
+          pnl?: number | null
+          reason?: string | null
+          ref_key: string
+          run_id?: string | null
+          season: number
+          slate?: string | null
+          status: string
+          supersedes_id?: string | null
+          week: number
+        }
+        Update: {
+          actual_fpts?: number | null
+          basis?: Json
+          clv_points?: number | null
+          confidence?: number | null
+          created_at?: string
+          game_id?: string | null
+          graded_at?: string | null
+          id?: string
+          kind?: string
+          orchestration_run_id?: string | null
+          outcome?: number | null
+          owner_agent?: string
+          payload?: Json
+          pnl?: number | null
+          reason?: string | null
+          ref_key?: string
+          run_id?: string | null
+          season?: number
+          slate?: string | null
+          status?: string
+          supersedes_id?: string | null
+          week?: number
+        }
+        Relationships: []
+      }
+      agent_tasks: {
+        Row: {
+          completed_at: string | null
+          created_at: string
+          id: string
+          intent: string
+          lease_expires_at: string | null
+          owner_agent: string | null
+          run_id: string
+          scope: Json
+          status: string
+        }
+        Insert: {
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          intent: string
+          lease_expires_at?: string | null
+          owner_agent?: string | null
+          run_id: string
+          scope?: Json
+          status?: string
+        }
+        Update: {
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          intent?: string
+          lease_expires_at?: string | null
+          owner_agent?: string | null
+          run_id?: string
+          scope?: Json
+          status?: string
+        }
+        Relationships: []
+      }
+      debate_messages: {
+        Row: {
+          agent: string
+          basis: Json
+          claim_type: string
+          confidence: number | null
+          content: string
+          created_at: string
+          debate_id: string
+          id: number
+          round: number
+        }
+        Insert: {
+          agent: string
+          basis?: Json
+          claim_type: string
+          confidence?: number | null
+          content: string
+          created_at?: string
+          debate_id: string
+          id?: number
+          round: number
+        }
+        Update: {
+          agent?: string
+          basis?: Json
+          claim_type?: string
+          confidence?: number | null
+          content?: string
+          created_at?: string
+          debate_id?: string
+          id?: number
+          round?: number
+        }
+        Relationships: []
+      }
+      event_log: {
+        Row: {
+          actor: string
+          after: Json | null
+          before: Json | null
+          created_at: string
+          dataset_refs: Json
+          debate_id: string | null
+          game_id: string | null
+          id: number
+          player_id: string | null
+          reason: string | null
+          run_id: string | null
+          season: number | null
+          type: string
+          week: number | null
+        }
+        Insert: {
+          actor: string
+          after?: Json | null
+          before?: Json | null
+          created_at?: string
+          dataset_refs?: Json
+          debate_id?: string | null
+          game_id?: string | null
+          id?: number
+          player_id?: string | null
+          reason?: string | null
+          run_id?: string | null
+          season?: number | null
+          type: string
+          week?: number | null
+        }
+        Update: {
+          actor?: string
+          after?: Json | null
+          before?: Json | null
+          created_at?: string
+          dataset_refs?: Json
+          debate_id?: string | null
+          game_id?: string | null
+          id?: number
+          player_id?: string | null
+          reason?: string | null
+          run_id?: string | null
+          season?: number | null
+          type?: string
+          week?: number | null
+        }
+        Relationships: []
+      }
     }
     Views: {
-      [_ in never]: never
+      data_freshness: {
+        Row: {
+          age_min: number | null
+          fetched_at: string | null
+          kind: string | null
+        }
+        Relationships: []
+      }
     }
     Functions: {
       [_ in never]: never

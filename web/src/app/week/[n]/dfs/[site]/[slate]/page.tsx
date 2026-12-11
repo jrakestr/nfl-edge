@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { EmptyState } from "@/components/EmptyState";
+import { FreshnessStrip, StaleBanner } from "@/components/coordination/FreshnessStrip";
 import { LineupReview } from "@/components/dfs/LineupReview";
 import { SlateSelector } from "@/components/shell/SlateSelector";
 import { CURRENT_SEASON } from "@/lib/config";
@@ -15,6 +16,7 @@ import {
   stackCorrelations,
 } from "@/lib/queries/dfs";
 import { staleDkIds } from "@/lib/queries/players";
+import { freshnessSnapshot } from "@/lib/queries/coordination";
 import { lineupRunForWeek } from "@/lib/queries/runs";
 import { missingSlateNotice, requestedSlate, resolveSlate } from "@/lib/slate";
 
@@ -78,7 +80,16 @@ export default async function Page({
     : [[], [], {}, [], new Set<string>(), null, { byDkId: {}, updatedAt: null, stale: false }];
   const teams = Object.fromEntries(Object.entries(lookup).map(([k, v]) => [k, v.team]));
 
+  const snapshot = weekOk ? await freshnessSnapshot(season, week) : null;
+
   return (
+    <>
+    {snapshot ? (
+      <>
+        <FreshnessStrip snapshot={snapshot} />
+        <StaleBanner snapshot={snapshot} />
+      </>
+    ) : null}
     <LineupReview
       week={n}
       site={site}
@@ -99,5 +110,6 @@ export default async function Page({
       fallbackFrom={run && Object.keys(lookup).length === 0 ? slate : null}
       settings={settings}
     />
+    </>
   );
 }
