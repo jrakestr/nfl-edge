@@ -216,7 +216,7 @@ def load_and_run(season: int, week: int) -> RunReport:
         games = read_sql(
             """
             select game_id,
-                   (gameday::timestamp + coalesce(nullif(btrim(gametime), '')::time, time '13:00'))
+                   (gameday::timestamp + coalesce(nullif(btrim(gametime), '')::time, time '23:59'))
                      at time zone 'America/New_York' as kickoff
             from raw.schedules
             where season = %s and week = %s and coalesce(game_type, '') <> 'PRE'
@@ -331,10 +331,10 @@ def _bets(run_id: str) -> list[dict]:
                e.kelly_fraction::float8 as kelly_fraction, e.price,
                m.spread_line, m.total_line, s.home_team, s.away_team, s.gameday,
                case
-                 when s.game_id is null or s.gameday is null
-                   or nullif(btrim(s.gametime), '') is null then true
+                 when s.game_id is null or s.gameday is null then true
                  else (
-                   (s.gameday::timestamp + s.gametime::time)
+                   (s.gameday::timestamp
+                     + coalesce(nullif(btrim(s.gametime), '')::time, time '23:59'))
                      at time zone 'America/New_York'
                  ) <= now()
                end as started,

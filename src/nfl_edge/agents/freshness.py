@@ -102,7 +102,7 @@ def enforce(season: int, week: int, now: datetime | None = None) -> list[StaleFl
     games = read_sql(
         """
         select game_id,
-               (gameday::timestamp + coalesce(nullif(btrim(gametime), '')::time, time '13:00'))
+               (gameday::timestamp + coalesce(nullif(btrim(gametime), '')::time, time '23:59'))
                  at time zone 'America/New_York' as kickoff
         from raw.schedules
         where season = %s and week = %s and coalesce(game_type, '') <> 'PRE'
