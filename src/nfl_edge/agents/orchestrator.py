@@ -216,7 +216,7 @@ def load_and_run(season: int, week: int) -> RunReport:
         games = read_sql(
             """
             select game_id,
-                   (gameday::timestamp + coalesce(gametime::time, time '13:00'))
+                   (gameday::timestamp + coalesce(nullif(btrim(gametime), '')::time, time '13:00'))
                      at time zone 'America/New_York' as kickoff
             from raw.schedules
             where season = %s and week = %s and coalesce(game_type, '') <> 'PRE'
@@ -331,9 +331,10 @@ def _bets(run_id: str) -> list[dict]:
                e.kelly_fraction::float8 as kelly_fraction, e.price,
                m.spread_line, m.total_line, s.home_team, s.away_team, s.gameday,
                case
-                 when s.game_id is null or s.gameday is null then true
+                 when s.game_id is null or s.gameday is null
+                   or nullif(btrim(s.gametime), '') is null then true
                  else (
-                   (s.gameday::timestamp + coalesce(s.gametime::time, time '13:00'))
+                   (s.gameday::timestamp + s.gametime::time)
                      at time zone 'America/New_York'
                  ) <= now()
                end as started,
@@ -352,7 +353,7 @@ def _bets(run_id: str) -> list[dict]:
         join model.edges_latest l
           on l.run_id = e.run_id and l.market_line_id = e.market_line_id
          and l.market_type = e.market_type and l.side = e.side
-        join model.market_lines m on m.id = e.market_line_id
+        join model.market_lines_latest m on m.id = e.market_line_id
         left join raw.schedules s on s.game_id = e.ref_id
         where e.run_id = %s and e.edge >= 0.03
         """,

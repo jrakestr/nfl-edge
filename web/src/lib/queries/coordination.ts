@@ -26,7 +26,7 @@ export async function freshnessSnapshot(season: number, week: number): Promise<F
           select 1 from raw.schedules
           where season = ${season} and week = ${week} and coalesce(game_type, '') <> 'PRE'
             and abs(extract(epoch from (
-              ((gameday::timestamp + coalesce(gametime::time, time '13:00'))
+              ((gameday::timestamp + coalesce(nullif(btrim(gametime), '')::time, time '13:00'))
                 at time zone 'America/New_York') - now()
             ))) <= 4 * 3600
         ) as game_day`,
