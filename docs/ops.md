@@ -43,8 +43,9 @@ Check with `dig +short api.the-odds-api.com`.
 
 Repository secrets (Settings → Secrets and variables → Actions): `DATABASE_URL` (Supabase
 **session pooler** URI; the direct host is IPv6-only and unreachable from Actions),
-`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `ODDS_API_KEY`, `FANTASY_PROS_API_KEY`, `ESPN_S2`,
-`ESPN_SWID`. The repo is public: workflow logs are public, so nothing may print a secret.
+`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `ODDS_API_KEY`, `FANTASY_PROS_API_KEY`,
+`BETTING_PROS_API_KEY`, `ESPN_S2`, `ESPN_SWID`. The repo is public: workflow logs are public,
+so nothing may print a secret.
 
 The Mac LaunchAgents below stay until a full week has run from Actions.
 

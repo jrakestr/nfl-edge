@@ -310,6 +310,34 @@ def test_week_sync_saturday_forces_a_sim(slates, sim_db, monkeypatch):
     assert ["sim", "--season", "2026", "--week", "7", "--draws", "20000", "--note", "sat-final"] in run.calls
 
 
+def test_week_sync_saturday_sims_when_news_points_and_the_check_fail(slates, sim_db, monkeypatch):
+    monkeypatch.setenv("WEEK_SYNC_FORCE_SIM", "1")
+    run = SyncRunner(fail=(
+        ("ingest", "fantasypros-points"),
+        ("ingest", "fantasypros-news"),
+        ("change-check",),
+    ))
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert ["sim", "--season", "2026", "--week", "7", "--draws", "20000", "--note", "sat-final"] in run.calls
+
+
+def test_week_sync_saturday_skips_sim_when_injury_status_fails(slates, sim_db, monkeypatch):
+    monkeypatch.setenv("WEEK_SYNC_FORCE_SIM", "1")
+    run = SyncRunner(fail=(("ingest", "fantasypros-status"),))
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert not any(c[0] == "sim" for c in run.calls)
+
+
+def test_week_sync_applies_an_override_file(slates, sim_db, tmp_path):
+    folder = tmp_path / "overrides"
+    folder.mkdir()
+    path = folder / "2026_wk07.csv"
+    path.write_text("gsis_id,status\n")
+    run = SyncRunner()
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert ["overrides", "--season", "2026", "--week", "7", "--file", str(path)] in run.calls
+
+
 def test_week_sync_stops_before_the_sim_when_prop_lines_are_limited(slates, sim_db):
     run = SyncRunner(change="re-sim suggested", fail=(("bettingpros", "--api"),),
                      fail_text="BettingPros /props returned HTTP 429 Limit Exceeded; nothing written")

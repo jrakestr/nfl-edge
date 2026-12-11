@@ -43,6 +43,7 @@ jobs:
       SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
       ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
       FANTASY_PROS_API_KEY: ${{ secrets.FANTASY_PROS_API_KEY }}
+      BETTING_PROS_API_KEY: ${{ secrets.BETTING_PROS_API_KEY }}
       ESPN_S2: ${{ secrets.ESPN_S2 }}
       ESPN_SWID: ${{ secrets.ESPN_SWID }}
       TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
@@ -53,7 +54,7 @@ jobs:
       - name: Check secrets
         run: |
           missing=""
-          for k in DATABASE_URL SUPABASE_URL SUPABASE_SERVICE_KEY ODDS_API_KEY FANTASY_PROS_API_KEY ESPN_S2 ESPN_SWID; do
+          for k in DATABASE_URL SUPABASE_URL SUPABASE_SERVICE_KEY ODDS_API_KEY FANTASY_PROS_API_KEY BETTING_PROS_API_KEY ESPN_S2 ESPN_SWID; do
             [ -n "${!k}" ] || missing="$missing $k"
           done
           if [ -n "$missing" ]; then

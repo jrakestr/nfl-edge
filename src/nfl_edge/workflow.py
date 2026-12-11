@@ -300,6 +300,9 @@ def _sync_salaries(ctx: Context, run: Runner) -> None:
         run(["dk-salaries", *ctx.sw(), "--slate", slate, "--salaries-only"])
     run(["dk-salaries", *ctx.sw(), "--merge-status",
          "--status-from", status_authority(ctx.season, ctx.week) or slates[0]])
+    overrides = DATA_DIR / "overrides" / f"{ctx.season}_wk{ctx.week:02d}.csv"
+    if overrides.exists():
+        run(["overrides", *ctx.sw(), "--file", str(overrides)])
 
 
 def _grade_finished(ctx: Context, run: Runner) -> None:
@@ -335,8 +338,9 @@ def _week_sync(ctx: Context, run: Runner) -> str | None:
     """Catch the previous week up, refresh this week's inputs, then sim only when it should.
 
     A Saturday final sets WEEK_SYNC_FORCE_SIM=1. Every other slot sims only when the change
-    check says so. A BettingPros daily limit, or a missing injury/projection pull, skips the
-    sim and still prices the board on the sim already stored.
+    check says so. A BettingPros failure, or a missing injury or projection pull for this
+    week, skips the sim and still prices the board on the sim already stored. News, last
+    week's scoring, and a failed change check do not.
     """
     season = ["--season", str(ctx.season)]
     sw = ctx.sw()
@@ -347,9 +351,7 @@ def _week_sync(ctx: Context, run: Runner) -> str | None:
         _soft(run, ["ingest", *season, "--week", str(prev)])
         _soft(run, ["actuals", *season, "--week", str(prev)])
         _soft(run, ["score-actuals", *season])
-        ready = _soft(
-            run, ["ingest", "fantasypros-points", *season, "--start", "1", "--end", str(prev)]
-        ) and ready
+        _soft(run, ["ingest", "fantasypros-points", *season, "--start", "1", "--end", str(prev)])
         _soft(run, ["research", "build", *season, "--week", str(prev)])
         _soft(run, ["ingest", "live", *season, "--week", str(prev)])
     _grade_finished(ctx, run)
@@ -363,9 +365,9 @@ def _week_sync(ctx: Context, run: Runner) -> str | None:
         ["ingest", "fantasypros-injury-reports", *sw],
         ["benchmark", "fantasypros", *sw],
         ["ingest", "fantasypros-rankings", *sw],
-        ["ingest", "fantasypros-news", "--limit", "100"],
     ):
         ready = _soft(run, args) and ready
+    _soft(run, ["ingest", "fantasypros-news", "--limit", "100"])
     _soft(run, ["ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us"])
     _soft(run, ["ingest", "espn-league", *season])
     bp_ok = True
@@ -376,11 +378,10 @@ def _week_sync(ctx: Context, run: Runner) -> str | None:
         ready = False
         why = "daily prop-line limit" if _limit_exceeded(e.output) else _last_line(e.output)
         print(f"week-sync: prop lines not loaded ({why}); sim skipped", flush=True)
+    checked = ""
     try:
         checked = run(["change-check", *sw])
     except StepFailed as e:
-        checked = ""
-        ready = False
         print(f"(soft) change-check: {_last_line(e.output)}", flush=True)
     force = os.environ.get("WEEK_SYNC_FORCE_SIM") == "1"
     resim = "re-sim suggested" in checked
