@@ -1,7 +1,8 @@
 """Projected vs actual DK points per player, from the kickoff-locked run of each game.
 
-Diagnostic only. Nothing here reads or writes priors, sim parameters, or config; the bias
-report in this module lists candidates, it does not apply them.
+priors/calibration.py and priors/grade_feedback.py read earlier weeks of this table
+when fitting as-of corrections. The bias report in this module lists candidates; it
+does not apply them.
 
 Residual = actual - projected, so a positive residual means we underproject.
 Projection is model.proj_players on the newest run predating each game's kickoff (the rule

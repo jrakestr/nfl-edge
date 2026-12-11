@@ -16,7 +16,6 @@ from nfl_edge.priors import calibration as K
 from nfl_edge.priors import grade_feedback as GF
 from nfl_edge.priors import role
 from nfl_edge.sim import game, players
-from nfl_edge.sim.slate import qb_adjusted_efficiency
 
 CFG = load_yaml("sim.yaml")
 
@@ -276,8 +275,8 @@ def test_elo_and_qb_factor_keep_draw_invariants():
         elo_margin=4.0,
     )
     u = _usage()
-    p = players.allocate(d.home, u, qb_adjusted_efficiency(_eff(u), 1.15), CFG,
-                         np.random.default_rng(8), target_rate=0.953)
+    eff = _eff(u).with_columns((pl.col("yds_per_rec") * 1.15).alias("yds_per_rec"))
+    p = players.allocate(d.home, u, eff, CFG, np.random.default_rng(8), target_rate=0.953)
     qb = p.player_ids.index("qb")
     assert (p.pass_yds[qb] == p.rec_yds.sum(axis=0)).all()
     assert (p.pass_td[qb] == p.rec_td.sum(axis=0)).all()

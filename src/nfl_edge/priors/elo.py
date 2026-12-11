@@ -245,8 +245,16 @@ def load_games() -> list[dict]:
     return attach_runs(sched.to_dicts(), [] if proj.is_empty() else proj.to_dicts())
 
 
-def k_from_config() -> float:
-    return float(common.cfg().get("elo_k", 0.0))
+def ratings_for_sim(ratings: dict[str, float], k: float) -> dict[str, float]:
+    """A step size of zero leaves the next game's margin unchanged."""
+    if float(k) <= 0:
+        return {}
+    return {team: float(value) for team, value in ratings.items()}
+
+
+def k_from_config(c: dict | None = None) -> float:
+    cfg = common.cfg() if c is None else c
+    return float(cfg.get("elo_k", 0.0))
 
 
 def store_k(k: float) -> None:

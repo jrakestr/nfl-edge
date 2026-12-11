@@ -45,6 +45,8 @@ def snapshot_from_priors(run_id: str, priors: pr.Priors, cfg: dict) -> pl.DataFr
             "league_off_ppd": float(league["off_ppd"]),
             "league_def_ppd_allowed": float(league["def_ppd_allowed"]),
             "elo_rating": float((priors.elo or {}).get(team, 0.0)),
+            "qb_grade_factor": float((priors.calibration or {}).get("qb_ypa", 1.0)),
+            "total_grade_factor": float((priors.calibration or {}).get("total", 1.0)),
         })
     if not rows:
         return pl.DataFrame(schema={
@@ -53,7 +55,8 @@ def snapshot_from_priors(run_id: str, priors: pr.Priors, cfg: dict) -> pl.DataFr
             "neutral_pass_rate": pl.Float64, "qb_starter_id": pl.Utf8, "qb_lookback_id": pl.Utf8,
             "qb_lookback_att": pl.Float64, "qb_starter_att": pl.Float64, "qb_pass_factor": pl.Float64,
             "league_off_ppd": pl.Float64, "league_def_ppd_allowed": pl.Float64,
-            "elo_rating": pl.Float64,
+            "elo_rating": pl.Float64, "qb_grade_factor": pl.Float64,
+            "total_grade_factor": pl.Float64,
         })
     return pl.DataFrame(rows)
 

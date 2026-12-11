@@ -32,6 +32,10 @@ priors:
   realized_calibration: true    # pass rate, QB carries, target share by position, no-role usage
   calibration_k_team_games: 32  # shrink: weight n / (n + k); one week of games ~ half weight
   calibration_off: [pass_rate]  # OOS wk5 (fit wk1-3): pass_rate made carries worse (MAE 5.69 -> 5.93)
+  # Graded misses (priors/grade_feedback.py). Fit on weeks before the target only.
+  grade_feedback: true
+  grade_feedback_k: 32          # shrink n / (n + k); same weight as calibration_k_team_games
+  grade_feedback_off: []        # a channel lands here when the 2026 holdout does not lower error
   role_min_offense_pct: 0.10    # under this offensive snap share in each recent team game: no usage
   role_games: 3
   # External usage shrinkage (priors/external_usage.py), fit as-of on graded weeks < W only.

@@ -15,6 +15,7 @@ from . import (
     efficiency,
     elo,
     external_usage,
+    grade_feedback,
     kicking,
     qb,
     role,
@@ -61,6 +62,21 @@ def build(season: int, week: int, c: dict | None = None) -> Priors:
         u = calibration.apply_usage(u, factors, shares, role.depth_starters(dc.to_dicts()),
                                     float(c.get("role_min_offense_pct", 0.10)))
         tp = team.TeamPriors(calibration.apply_teams(tp.teams, factors), tp.league)
+    grade = dict(grade_feedback.NO_CHANGE)
+    if c.get("grade_feedback", False):
+        grade = grade_feedback.mask_off(
+            grade_feedback.fit(
+                grade_feedback.load_qb(season, week),
+                grade_feedback.load_totals(season, week),
+                season, week,
+                float(c.get("grade_feedback_k", c.get("calibration_k_team_games", 32))),
+            ),
+            list(c.get("grade_feedback_off") or []),
+        )
+        q = grade_feedback.apply_qb(q, grade["qb_ypa"])
+        tp = team.TeamPriors(grade_feedback.apply_scoring(tp.teams, grade["total"]), tp.league)
+    factors["qb_ypa"] = grade["qb_ypa"]
+    factors["total"] = grade["total"]
     if c.get("external_usage_blend", False):
         ext_hist = external_usage.load_history(season, week)
         ext_weights = external_usage.fit_weights(
@@ -89,7 +105,10 @@ def build(season: int, week: int, c: dict | None = None) -> Priors:
         usage=u,
         efficiency=efficiency.build(pw, season, week, c),
         qb=q,
-        elo=elo.load_ratings(season, week),
+        elo=elo.ratings_for_sim(
+            elo.load_ratings(season, week) if elo.k_from_config(c) > 0 else {},
+            elo.k_from_config(c),
+        ),
         kicking=kicking.build(season, week, ov),
         target_rate=target_rate,
         calibration=factors,

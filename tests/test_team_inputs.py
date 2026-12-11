@@ -63,6 +63,12 @@ def test_snapshot_copies_raw_and_adj_and_lookback():
     assert row["qb_pass_factor"] == pytest.approx(1.0, abs=0.02)
     assert row["league_off_ppd"] == pytest.approx(p.team.league["off_ppd"])
     assert row["league_def_ppd_allowed"] == pytest.approx(p.team.league["def_ppd_allowed"])
+    assert row["qb_grade_factor"] == pytest.approx(1.0)
+    assert row["total_grade_factor"] == pytest.approx(1.0)
+    p.calibration = {"qb_ypa": 0.94, "total": 1.03}
+    graded = snapshot_from_priors("run-1", p, cfg).filter(pl.col("team") == "T").row(0, named=True)
+    assert graded["qb_grade_factor"] == pytest.approx(0.94)
+    assert graded["total_grade_factor"] == pytest.approx(1.03)
 
 
 def test_empty_priors_frame_is_empty():

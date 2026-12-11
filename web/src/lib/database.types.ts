@@ -1765,6 +1765,7 @@ export type Database = {
           off_ppd_adj: number | null
           off_ppd_raw: number | null
           plays_per_drive: number | null
+          qb_grade_factor: number | null
           qb_lookback_att: number | null
           qb_lookback_id: string | null
           qb_pass_factor: number | null
@@ -1772,6 +1773,7 @@ export type Database = {
           qb_starter_id: string | null
           run_id: string
           team: string
+          total_grade_factor: number | null
         }
         Insert: {
           def_ppd_allowed?: number | null
@@ -1783,6 +1785,7 @@ export type Database = {
           off_ppd_adj?: number | null
           off_ppd_raw?: number | null
           plays_per_drive?: number | null
+          qb_grade_factor?: number | null
           qb_lookback_att?: number | null
           qb_lookback_id?: string | null
           qb_pass_factor?: number | null
@@ -1790,6 +1793,7 @@ export type Database = {
           qb_starter_id?: string | null
           run_id: string
           team: string
+          total_grade_factor?: number | null
         }
         Update: {
           def_ppd_allowed?: number | null
@@ -1801,6 +1805,7 @@ export type Database = {
           off_ppd_adj?: number | null
           off_ppd_raw?: number | null
           plays_per_drive?: number | null
+          qb_grade_factor?: number | null
           qb_lookback_att?: number | null
           qb_lookback_id?: string | null
           qb_pass_factor?: number | null
@@ -1808,6 +1813,7 @@ export type Database = {
           qb_starter_id?: string | null
           run_id?: string
           team?: string
+          total_grade_factor?: number | null
         }
         Relationships: [
           {
