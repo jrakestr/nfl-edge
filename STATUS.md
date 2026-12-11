@@ -1,5 +1,11 @@
 # Status
 
+## Week sync on GitHub (2026-12-10)
+
+What changed: `.github/workflows/week-sync.yml` runs `nfl-edge phase week-sync` at the Phoenix checkpoints (Saturday 20:30 final sim, Sunday and Monday and Thursday 75 minutes before each kickoff window, Tuesday 09:00 grade, Wednesday 15:00 and Friday 12:00 injury reports). The phase grades finished weeks, refreshes this week's inputs, and sims 20,000 draws only when the change check says so or the Saturday run sets `WEEK_SYNC_FORCE_SIM`. A BettingPros HTTP 429 skips the sim and still runs lines on the stored sim. Lineups are 150 per salary file. Daily 20:00 Refresh is unchanged.
+
+What was deferred: contest standings and NFLGameSim pastes still need a file drop. The Mac LaunchAgents are untouched.
+
 ## Defender–offense correlation (2026-11-01)
 - Every sim now splits each team's sacks, interceptions and fumble recoveries (from the opponent's draws) across its DL/LB/DB, using as-of shares from `raw.defender_weeks` (migration 0053). The split runs on its own rng stream, so offense, DST and kicker draws are unchanged. Defender rows go to `proj_players` and the parquet. Correlations are stored only for each team's top 6 defenders (`players.defender_corr_top`) against non-defenders, which took week 8 from about 7k to about 12k rows per run.
 - Defenders are excluded from props, `players_complete`, player proj-vs-actual, research context, rebuild counts, the Players list and the edge-board drawer. The DFS pool needs a DK salary, so defenders never enter it. Pills show DL/LB/DB on the DST color, and the correlation strip now takes position from the sim row.

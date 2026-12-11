@@ -746,7 +746,7 @@ def missing_finals_cmd(
 @app.command()
 def phase(
     name: str = typer.Argument(
-        ..., help="ingest | salaries | sim | lines | props | dfs | grade | refresh"),
+        ..., help="ingest | salaries | sim | lines | props | dfs | grade | refresh | week-sync"),
     week: int = typer.Option(None, help="Default: the week being played, else the next one"),
     season: int = typer.Option(2026),
     slate: str = typer.Option(None, help="DFS: the salary file's slate key"),

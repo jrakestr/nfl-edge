@@ -1,0 +1,98 @@
+# Catch-up plus a sim only when injuries changed, or on the Saturday final.
+# Times are America/Phoenix (UTC-7, no DST). Refresh stays the daily 8 PM odds pass.
+# A BettingPros daily limit skips the sim and still prices the board on the current one.
+name: Week sync
+
+on:
+  schedule:
+    - cron: "30 3 * * 0"    # Saturday 20:30 Phoenix — final sim
+    - cron: "45 16 * * 0"   # Sunday 09:45 — 1:00 ET inactives
+    - cron: "50 19 * * 0"   # Sunday 12:50 — 4:05 ET inactives
+    - cron: "10 20 * * 0"   # Sunday 13:10 — 4:25 ET inactives
+    - cron: "5 0 * * 1"     # Sunday 17:05 — 8:20 ET inactives
+    - cron: "0 0 * * 2"     # Monday 17:00 — 8:15 ET inactives
+    - cron: "0 16 * * 2"    # Tuesday 09:00 — grade last week
+    - cron: "0 22 * * 3"    # Wednesday 15:00 — injury report
+    - cron: "0 0 * * 5"     # Thursday 17:00 — 8:15 ET inactives
+    - cron: "0 19 * * 5"    # Friday 12:00 — injury report
+  workflow_dispatch:
+    inputs:
+      week:
+        description: Week (blank = the week being played)
+        type: string
+        default: ""
+      force_sim:
+        description: Build a new sim even when the injury check is quiet
+        type: boolean
+        default: false
+
+concurrency:
+  group: nfl-edge-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  week-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+      FANTASY_PROS_API_KEY: ${{ secrets.FANTASY_PROS_API_KEY }}
+      ESPN_S2: ${{ secrets.ESPN_S2 }}
+      ESPN_SWID: ${{ secrets.ESPN_SWID }}
+      TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+      WEEK: ${{ inputs.week }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          missing=""
+          for k in DATABASE_URL SUPABASE_URL SUPABASE_SERVICE_KEY ODDS_API_KEY FANTASY_PROS_API_KEY ESPN_S2 ESPN_SWID; do
+            [ -n "${!k}" ] || missing="$missing $k"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (Settings → Secrets and variables → Actions)"
+            exit 1
+          fi
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: |
+          uv sync --frozen
+          (cd vendor/NFL-DFS-Tools && uv sync --frozen)
+
+      - name: Apply migrations
+        run: uv run nfl-edge db migrate
+
+      - name: Saturday final sim
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ github.event.schedule }}" = "30 3 * * 0" ]; then
+            echo "WEEK_SYNC_FORCE_SIM=1" >> "$GITHUB_ENV"
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_sim }}" = "true" ]; then
+            echo "WEEK_SYNC_FORCE_SIM=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Week sync
+        run: |
+          args=(week-sync)
+          [ -n "$WEEK" ] && args+=(--week "$WEEK")
+          uv run nfl-edge phase "${args[@]}"
+
+      - name: Save DFS lineups
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dfs-week-sync-${{ github.run_id }}
+          path: data/dfs/**/dk_upload_*.csv
+          if-no-files-found: ignore
+          retention-days: 14
