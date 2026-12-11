@@ -110,13 +110,14 @@ def _salaries(ctx: Context) -> list[Step]:
     return steps
 
 
-def _sim_step(ctx: Context, run: Runner) -> str:
+def _sim_step(ctx: Context, run: Runner, note: str = "workflow") -> str:
     """Sim, then require every game with player draws; otherwise drop what this run left."""
     started = datetime.now(UTC)
     args = ["sim", *ctx.sw()]
-    if ctx.draws:
-        args += ["--draws", str(ctx.draws)]
-    args += ["--note", "workflow"]
+    draws = ctx.draws if ctx.draws is not None else (20_000 if note != "workflow" else None)
+    if draws:
+        args += ["--draws", str(draws)]
+    args += ["--note", note]
     try:
         run(args)
         newest = rebuild.newest_run(ctx.season, ctx.week)
@@ -181,12 +182,15 @@ def plan(phase: str, ctx: Context) -> list[Step]:
         return _dfs(ctx)
     if phase == "refresh":
         return _refresh(ctx)
+    if phase == "week-sync":
+        return [Step(fn=_week_sync)]
     if phase == "grade":
         return [_step("ingest", *ctx.sw()),
                 _step("benchmark", "nflgamesim", *ctx.sw(), "--refresh-actuals", soft=True),
                 _step("missing-finals", *ctx.sw()),
                 _step("grade", *ctx.sw())]
-    raise PhaseFailed(f"unknown phase {phase!r}; choose from {', '.join(PHASES)}, refresh")
+    raise PhaseFailed(
+        f"unknown phase {phase!r}; choose from {', '.join(PHASES)}, refresh, week-sync")
 
 
 def board_week(season: int) -> int | None:
@@ -261,6 +265,148 @@ def _refresh(ctx: Context) -> list[Step]:
         ])),
         _step("change-check", *sw),
     ]
+
+
+def _soft(run: Runner, args: list[str]) -> bool:
+    try:
+        run(args)
+        return True
+    except StepFailed as e:
+        print(f"(soft) {' '.join(args)}: {_last_line(e.output)}", flush=True)
+        return False
+
+
+def _limit_exceeded(text: str) -> bool:
+    low = (text or "").lower()
+    return "429" in low and "limit exceeded" in low
+
+
+def _sync_salaries(ctx: Context, run: Runner) -> None:
+    """Lobby files, else the Storage copy. Stop when neither leaves a salary file."""
+    fetched = _soft(run, ["dk-fetch", *ctx.sw()])
+    pulled = fetched or _soft(run, ["storage", "pull-salaries", *ctx.sw()])
+    if not pulled:
+        raise PhaseFailed(
+            f"no DK salary files for {ctx.season} week {ctx.week}; "
+            "dk-fetch and storage pull-salaries both failed"
+        )
+    slates = week_slates(ctx.season, ctx.week)
+    if not slates:
+        raise PhaseFailed(
+            f"no DK salary files for {ctx.season} week {ctx.week}; "
+            f"`nfl-edge dk-fetch --week {ctx.week}` found none in the DK lobby"
+        )
+    for slate in slates:
+        run(["dk-salaries", *ctx.sw(), "--slate", slate, "--salaries-only"])
+    run(["dk-salaries", *ctx.sw(), "--merge-status",
+         "--status-from", status_authority(ctx.season, ctx.week) or slates[0]])
+    overrides = DATA_DIR / "overrides" / f"{ctx.season}_wk{ctx.week:02d}.csv"
+    if overrides.exists():
+        run(["overrides", *ctx.sw(), "--file", str(overrides)])
+
+
+def _grade_finished(ctx: Context, run: Runner) -> None:
+    """Grade each finished week that still has a pre-kickoff sim. Never sims those weeks."""
+    try:
+        text = run(["ungraded-completed", "--season", str(ctx.season)])
+    except StepFailed as e:
+        print(f"(soft) ungraded-completed: {_last_line(e.output)}", flush=True)
+        return
+    weeks = [int(w) for w in text.split() if w.strip().isdigit()]
+    graded = False
+    for week in weeks:
+        sw = ["--season", str(ctx.season), "--week", str(week)]
+        _soft(run, ["storage", "pull-draws", *sw])
+        _soft(run, ["props", *sw])
+        _soft(run, ["benchmark", "nflgamesim", *sw, "--refresh-actuals"])
+        if _soft(run, ["grade", *sw]):
+            graded = True
+    if graded:
+        _soft(run, ["player-bias", "--season", str(ctx.season)])
+
+
+def _sync_dfs(ctx: Context, run: Runner) -> None:
+    failed: list[str] = []
+    for slate in week_slates(ctx.season, ctx.week):
+        if not _soft(run, ["dfs", *ctx.sw(), "--site", "dk", "--slate", slate, "--lineups", "150"]):
+            failed.append(slate)
+    if failed:
+        raise PhaseFailed("lineups failed for " + ", ".join(failed))
+
+
+def _week_sync(ctx: Context, run: Runner) -> str | None:
+    """Catch the previous week up, refresh this week's inputs, then sim only when it should.
+
+    A Saturday final sets WEEK_SYNC_FORCE_SIM=1. Every other slot sims only when the change
+    check says so. A BettingPros failure, or a missing injury or projection pull for this
+    week, skips the sim and still prices the board on the sim already stored. News, last
+    week's scoring, and a failed change check do not.
+    """
+    season = ["--season", str(ctx.season)]
+    sw = ctx.sw()
+    prev = ctx.week - 1
+    ready = True
+    _soft(run, ["ingest", *season, "--lines-only"])
+    if prev >= 1:
+        _soft(run, ["ingest", *season, "--week", str(prev)])
+        _soft(run, ["actuals", *season, "--week", str(prev)])
+        _soft(run, ["score-actuals", *season])
+        _soft(run, ["ingest", "fantasypros-points", *season, "--start", "1", "--end", str(prev)])
+        _soft(run, ["research", "build", *season, "--week", str(prev)])
+        _soft(run, ["ingest", "live", *season, "--week", str(prev)])
+    _grade_finished(ctx, run)
+    _soft(run, ["research", "build", *sw])
+    _soft(run, ["ingest", "live", *sw])
+    if not _soft(run, ["ingest", *sw]):
+        raise PhaseFailed(f"week {ctx.week} stats did not load; sim skipped")
+    _sync_salaries(ctx, run)
+    for args in (
+        ["ingest", "fantasypros-status", *sw],
+        ["ingest", "fantasypros-injury-reports", *sw],
+        ["benchmark", "fantasypros", *sw],
+        ["ingest", "fantasypros-rankings", *sw],
+    ):
+        ready = _soft(run, args) and ready
+    _soft(run, ["ingest", "fantasypros-news", "--limit", "100"])
+    _soft(run, ["ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us"])
+    _soft(run, ["ingest", "espn-league", *season])
+    bp_ok = True
+    try:
+        run(["bettingpros", "--api", *sw])
+    except StepFailed as e:
+        bp_ok = False
+        ready = False
+        why = "daily prop-line limit" if _limit_exceeded(e.output) else _last_line(e.output)
+        print(f"week-sync: prop lines not loaded ({why}); sim skipped", flush=True)
+    checked = ""
+    try:
+        checked = run(["change-check", *sw])
+    except StepFailed as e:
+        print(f"(soft) change-check: {_last_line(e.output)}", flush=True)
+    force = os.environ.get("WEEK_SYNC_FORCE_SIM") == "1"
+    resim = "re-sim suggested" in checked
+    if ready and (force or resim):
+        run_id = _sim_step(ctx, run, note="sat-final" if force else "week-sync")
+        push_err: StepFailed | None = None
+        try:
+            run(["storage", "push-draws", *sw])
+        except StepFailed as e:
+            push_err = e
+            print(f"(soft) storage push-draws: {_last_line(e.output)}", flush=True)
+        run(["lines", *sw])
+        run(["props", *sw])
+        _sync_dfs(ctx, run)
+        if push_err is not None:
+            raise PhaseFailed(f"draws were not uploaded: {_last_line(push_err.output)}")
+        return run_id
+    if not ready:
+        print("week-sync: sim skipped; board still priced on the current sim", flush=True)
+    else:
+        print("week-sync: no re-sim needed", flush=True)
+    run(["lines", *sw])
+    if bp_ok:
+        _soft(run, ["props", *sw])
+    return None
 
 
 def chain(start: str, slates: list[str]) -> list[tuple[str, str | None]]:
