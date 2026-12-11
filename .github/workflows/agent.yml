@@ -74,11 +74,22 @@ jobs:
       - name: Resolve week
         if: inputs.command != 'decide'
         run: |
-          if [ -z "$WEEK" ]; then
-            WEEK=$(uv run python -c "from nfl_edge.workflow import board_week; print(board_week(2026) or '')" | tail -1 | tr -dc '0-9')
+          # Digits only, then a range check. The raw dispatch string is never
+          # written to GITHUB_ENV (a newline there becomes another env var).
+          raw=$(printf '%s' "$WEEK" | tr -dc '0-9')
+          if [ -z "$raw" ]; then
+            raw=$(uv run python -c "from nfl_edge.workflow import board_week; print(board_week(2026) or '')" | tail -1 | tr -dc '0-9')
           fi
-          if [ -z "$WEEK" ]; then echo "::error::No current week; enter one"; exit 1; fi
-          echo "WEEK=$WEEK" >> "$GITHUB_ENV"
+          if ! [[ "$raw" =~ ^[0-9]{1,2}$ ]]; then
+            echo "::error::Week must be a number from 1 to 22"
+            exit 1
+          fi
+          week=$((10#$raw))
+          if [ "$week" -lt 1 ] || [ "$week" -gt 22 ]; then
+            echo "::error::Week must be a number from 1 to 22"
+            exit 1
+          fi
+          echo "WEEK=$week" >> "$GITHUB_ENV"
 
       - name: Revalidate
         if: inputs.command == 'revalidate'
@@ -91,5 +102,12 @@ jobs:
       - name: Record a decision
         if: inputs.command == 'decide'
         run: |
-          if [ -z "$CARD_ID" ]; then echo "::error::card_id is required"; exit 1; fi
+          case "$DECISION" in
+            keep|drop) ;;
+            *) echo "::error::Decision must be keep or drop"; exit 1 ;;
+          esac
+          if ! [[ "$CARD_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::card_id must be a uuid"
+            exit 1
+          fi
           uv run nfl-edge agent decide --card-id "$CARD_ID" --decision "$DECISION"

@@ -6,6 +6,7 @@
  */
 import { revalidatePath } from "next/cache";
 import { workflowUnlocked } from "@/lib/actions/workflow";
+import { cardIdDispatch, decisionDispatch, weekDispatch } from "@/lib/card-dispatch";
 
 const REPO = "jrakestr/nfl-edge";
 const WORKFLOW_FILE = "agent.yml";
@@ -35,14 +36,19 @@ async function dispatch(inputs: Record<string, string>): Promise<Result> {
 }
 
 export async function triggerRevalidate(week: number): Promise<Result> {
-  const result = await dispatch({ command: "revalidate", week: String(week), card_id: "", decision: "keep" });
+  const weekArg = weekDispatch(week);
+  if (!weekArg) return { ok: false, error: "Week must be 1–22" };
+  const result = await dispatch({ command: "revalidate", week: weekArg, card_id: "", decision: "keep" });
   if (result.ok) revalidatePath("/workflow");
   return result;
 }
 
 export async function triggerDecide(cardId: string, decision: "keep" | "drop"): Promise<Result> {
-  if (!cardId) return { ok: false, error: "Missing card id" };
-  const result = await dispatch({ command: "decide", week: "", card_id: cardId, decision });
+  const id = cardIdDispatch(cardId);
+  const choice = decisionDispatch(decision);
+  if (!id) return { ok: false, error: "Card id must be a uuid" };
+  if (!choice) return { ok: false, error: "Decision must be keep or drop" };
+  const result = await dispatch({ command: "decide", week: "", card_id: id, decision: choice });
   if (result.ok) revalidatePath("/card");
   return result;
 }
