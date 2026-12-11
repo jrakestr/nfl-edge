@@ -13,8 +13,10 @@ import pytest
 
 from nfl_edge.config import load_yaml
 from nfl_edge.priors import calibration as K
+from nfl_edge.priors import grade_feedback as GF
 from nfl_edge.priors import role
 from nfl_edge.sim import game, players
+from nfl_edge.sim.slate import qb_adjusted_efficiency
 
 CFG = load_yaml("sim.yaml")
 
@@ -159,3 +161,125 @@ def test_apply_teams_scales_pass_rate():
     teams = pl.DataFrame({"team": ["SF"], "neutral_pass_rate": [0.60]})
     out = K.apply_teams(teams, {**K.NO_CHANGE, "pass_rate": 0.95})
     assert out["neutral_pass_rate"][0] == pytest.approx(0.57)
+
+
+# --------------------------------------------------------------- graded misses
+
+def _qb_grade(season, week, proj_yds, proj_att, act_yds, act_att):
+    return {
+        "season": season, "week": week,
+        "proj_pass_yds": proj_yds, "proj_pass_att": proj_att,
+        "actual_pass_yds": act_yds, "actual_pass_att": act_att,
+    }
+
+
+def _total_grade(season, week, sim_total, actual_total):
+    return {"season": season, "week": week, "sim_total": sim_total, "actual_total": actual_total}
+
+
+def _shrunk(raw: float, n: int, k: float = 32.0) -> float:
+    w = n / (n + k)
+    return min(K.CLIP[1], max(K.CLIP[0], 1.0 + w * (raw - 1.0)))
+
+
+def test_grade_fit_without_history_is_no_change():
+    assert GF.fit([], [], 2026, 5, k=32) == GF.NO_CHANGE
+
+
+def test_grade_fit_excludes_the_target_week_and_matches_volume_shrink():
+    history = [_qb_grade(2026, 4, 210.0, 30.0, 240.0, 30.0) for _ in range(96)]
+    leak = _qb_grade(2026, 5, 10.0, 10.0, 100.0, 10.0)
+    earlier = _total_grade(2025, 10, 40.0, 48.0)
+    same_week = _total_grade(2026, 5, 40.0, 80.0)
+    f = GF.fit(history + [leak], [earlier, same_week], 2026, 5, k=32)
+    assert f["qb_ypa"] == pytest.approx(_shrunk(8.0 / 7.0, 96))
+    assert f["total"] == pytest.approx(_shrunk(48.0 / 40.0, 1))
+
+
+def test_grade_fit_clips_like_volume_calibration():
+    rows = [_qb_grade(2025, 1, 300.0, 30.0, 30.0, 30.0) for _ in range(10_000)]
+    games = [_total_grade(2025, 1, 70.0, 20.0) for _ in range(10_000)]
+    f = GF.fit(rows, games, 2026, 1, k=32)
+    assert f["qb_ypa"] == pytest.approx(K.CLIP[0])
+    assert f["total"] == pytest.approx(K.CLIP[0])
+
+
+def test_grade_fit_ignores_rows_with_no_attempts():
+    rows = [
+        _qb_grade(2026, 1, 0.0, 0.0, 0.0, 0.0),
+        _qb_grade(2026, 1, 210.0, 30.0, 240.0, 30.0),
+    ]
+    f = GF.fit(rows, [], 2026, 2, k=32)
+    assert f["qb_ypa"] == pytest.approx(_shrunk(8.0 / 7.0, 1))
+
+
+def test_turned_off_grade_channel_stays_at_one():
+    f = GF.fit(
+        [_qb_grade(2026, 1, 210.0, 30.0, 240.0, 30.0)],
+        [_total_grade(2026, 1, 40.0, 48.0)],
+        2026, 2, k=32,
+    )
+    masked = GF.mask_off(f, ["qb_ypa"])
+    assert masked["qb_ypa"] == 1.0
+    assert masked["total"] == pytest.approx(f["total"])
+    assert masked["total"] != pytest.approx(1.0)
+
+
+def test_qb_grade_factor_changes_pass_factor_only():
+    qb = pl.DataFrame({
+        "team": ["SF"],
+        "qb_id": ["q1"],
+        "qb_ypa": [7.2],
+        "team_ypa": [6.9],
+        "qb_pass_factor": [1.05],
+        "qb_att_share": [1.0],
+        "n_att": [200.0],
+    })
+    out = GF.apply_qb(qb, 0.9)
+    assert out["qb_pass_factor"][0] == pytest.approx(1.05 * 0.9)
+    assert out["qb_att_share"][0] == 1.0
+    assert out["qb_ypa"][0] == pytest.approx(7.2)
+    assert out["team_ypa"][0] == pytest.approx(6.9)
+    assert out["n_att"][0] == pytest.approx(200.0)
+
+
+def test_total_grade_factor_scales_scoring_rate_only():
+    teams = pl.DataFrame({
+        "team": ["H", "A"],
+        "off_ppd": [2.0, 2.4],
+        "def_ppd_allowed": [2.1, 1.9],
+        "neutral_pass_rate": [0.58, 0.60],
+    })
+    out = GF.apply_scoring(teams, 0.9)
+    assert out["off_ppd"].to_list() == pytest.approx([1.8, 2.16])
+    assert out["def_ppd_allowed"].to_list() == pytest.approx([2.1, 1.9])
+    assert out["neutral_pass_rate"].to_list() == pytest.approx([0.58, 0.60])
+
+
+def test_keep_channel_requires_the_interval_below_zero():
+    assert GF.keep_channel([-1.0] * 40) is True
+    assert GF.keep_channel([0.4] * 40) is False
+    noise = list(np.random.default_rng(0).normal(0.0, 1.0, size=80))
+    assert GF.keep_channel(noise) is False
+
+
+def test_elo_and_qb_factor_keep_draw_invariants():
+    tp = game.TeamPrior(
+        team="H", drives_mean=10.8, plays_per_drive=5.7, neutral_pass_rate=0.59,
+        off_ppd=2.13 * 1.15 ** 0.6, def_ppd_allowed=2.13, fg_per_drive=0.16,
+        pass_td_share=0.62, int_rate=0.021, sack_rate=0.066,
+    )
+    ctx = game.GameContext(home_field_pts=1.5, rest_diff_days=0, wind_mph=0.0, roof="outdoors")
+    d = game.simulate_game(
+        tp, tp, ctx, 800, np.random.default_rng(7), CFG,
+        {"drives_mean": 10.8, "off_ppd": 2.13, "def_ppd_allowed": 2.13},
+        elo_margin=4.0,
+    )
+    u = _usage()
+    p = players.allocate(d.home, u, qb_adjusted_efficiency(_eff(u), 1.15), CFG,
+                         np.random.default_rng(8), target_rate=0.953)
+    qb = p.player_ids.index("qb")
+    assert (p.pass_yds[qb] == p.rec_yds.sum(axis=0)).all()
+    assert (p.pass_td[qb] == p.rec_td.sum(axis=0)).all()
+    assert (p.rec_td.sum(axis=0) == d.home.pass_td).all()
+    assert (p.rush_td.sum(axis=0) == d.home.rush_td).all()

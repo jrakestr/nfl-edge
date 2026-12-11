@@ -39,6 +39,25 @@ def test_rating_gap_shifts_the_margin_by_the_full_gap():
     assert margin == pytest.approx(4.0)
 
 
+def test_zero_step_size_drops_the_rating():
+    assert elo.ratings_for_sim({"NE": 4.0, "LV": -2.0}, 0.0) == {}
+
+
+def test_positive_step_size_keeps_the_rating():
+    assert elo.ratings_for_sim({"NE": 4.0, "LV": -2.0}, 0.05) == {"NE": 4.0, "LV": -2.0}
+
+
+def test_scoring_scale_does_not_change_the_elo_point_gap():
+    """A total-grade factor scales offense. The Elo gap stays the full point margin."""
+    home = game.TeamPrior(**{**_team("NE").__dict__, "off_ppd": 2.13 * 0.9})
+    away = game.TeamPrior(**{**_team("LV").__dict__, "off_ppd": 2.13 * 0.9})
+    drives = 11.0
+    base = game.ppd_adjustments(home, away, _ctx(), CFG, LEAGUE, drives, elo_margin=0.0)
+    shifted = game.ppd_adjustments(home, away, _ctx(), CFG, LEAGUE, drives, elo_margin=4.0)
+    margin = (shifted["home"] - shifted["away"]) * drives - (base["home"] - base["away"]) * drives
+    assert margin == pytest.approx(4.0)
+
+
 def test_update_moves_both_ratings_and_keeps_the_sum():
     home, away = elo.apply_update(1.0, 2.0, actual_margin=-12.0, expected_margin=6.0, k=0.2)
     assert home == pytest.approx(-2.6)
