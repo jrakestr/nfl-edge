@@ -18,6 +18,20 @@ describe("freshness badges", () => {
     ]);
   });
 
+  it("does not call the card stale because salaries are old", () => {
+    expect(limitMinutes("salaries", true)).toBeNull();
+    expect(
+      staleKinds(
+        [
+          { kind: "odds", ageMin: 5 },
+          { kind: "injuries", ageMin: 10 },
+          { kind: "salaries", ageMin: 180 },
+        ],
+        true,
+      ),
+    ).toEqual([]);
+  });
+
   it("prints age in minutes, never color alone", () => {
     expect(ageLabel(7.2)).toBe("7m");
     expect(ageLabel(null)).toBe("missing");

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import uuid4
 
-from .card import build_items, diff_flips
+from .card import annotate_bet, build_items, diff_flips, ids_to_supersede
 from .contracts import AgentResponse, StaleFlag
 from .freshness import Kickoff, Snapshot, check_freshness
 
@@ -219,7 +219,7 @@ def load_and_run(season: int, week: int) -> RunReport:
                    (gameday::timestamp + coalesce(gametime::time, time '13:00'))
                      at time zone 'America/New_York' as kickoff
             from raw.schedules
-            where season = %s and week = %s and game_type = 'REG'
+            where season = %s and week = %s and coalesce(game_type, '') <> 'PRE'
             """,
             (season, week),
         )
@@ -294,7 +294,10 @@ def _persist(report: RunReport, season: int, week: int) -> None:
         """,
         (season, week),
     )
-    by_ref = {} if live.is_empty() else {r["ref_key"]: r["id"] for r in live.iter_rows(named=True)}
+    rows = [] if live.is_empty() else list(live.iter_rows(named=True))
+    by_ref = {r["ref_key"]: r["id"] for r in rows}
+    for old_id in ids_to_supersede(rows, report.items):
+        supersede_card(old_id)
     for item in report.items:
         old = by_ref.get(item["ref_key"])
         if old:
@@ -325,18 +328,39 @@ def _bets(run_id: str) -> list[dict]:
     df = read_sql(
         """
         select e.ref_id as game_id, e.market_type, e.side, e.edge::float8 as edge,
-               e.kelly_fraction::float8 as kelly_fraction, e.price
+               e.kelly_fraction::float8 as kelly_fraction, e.price,
+               m.spread_line, m.total_line, s.home_team, s.away_team, s.gameday,
+               case
+                 when s.game_id is null or s.gameday is null then true
+                 else (
+                   (s.gameday::timestamp + coalesce(s.gametime::time, time '13:00'))
+                     at time zone 'America/New_York'
+                 ) <= now()
+               end as started,
+               not exists (
+                 select 1 from model.sim_checks c
+                 where c.run_id = e.run_id and c.game_id = e.ref_id
+                   and c.passed = false and c.severity = 'invariant'
+               ) as checks_ok,
+               (
+                 select string_agg(distinct c.check_name, '; ')
+                 from model.sim_checks c
+                 where c.run_id = e.run_id and c.game_id = e.ref_id
+                   and c.passed = false and c.severity = 'invariant'
+               ) as check_reason
         from model.edges e
         join model.edges_latest l
           on l.run_id = e.run_id and l.market_line_id = e.market_line_id
          and l.market_type = e.market_type and l.side = e.side
+        join model.market_lines m on m.id = e.market_line_id
+        left join raw.schedules s on s.game_id = e.ref_id
         where e.run_id = %s and e.edge >= 0.03
         """,
         (run_id,),
     )
     if df.is_empty():
         return []
-    return list(df.iter_rows(named=True))
+    return [annotate_bet(row) for row in df.iter_rows(named=True)]
 
 
 def _lineups(season: int, week: int, run_id: str) -> tuple[list[dict], list[dict]]:

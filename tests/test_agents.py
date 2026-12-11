@@ -246,6 +246,57 @@ def test_flip_from_a_published_pick_to_withheld_is_an_event():
     assert "Hurts" in event["reason"]
 
 
+def test_started_and_failed_checks_withhold_and_the_label_comes_from_the_line():
+    started = card.annotate_bet({
+        "game_id": "g", "market_type": "spread", "side": "away", "edge": 0.08,
+        "spread_line": 5.5, "home_team": "WAS", "away_team": "PHI",
+        "gameday": "2026-12-13", "started": True, "checks_ok": True,
+    })
+    assert started["pick_label"] == "PHI +5.5"
+    held = card.build_items(bets=[started], lineups=[], slate_rows=[])
+    assert held[0]["status"] == "withheld"
+    assert held[0]["reason"] == "game already started"
+    assert held[0]["payload"]["pick_label"] == "PHI +5.5"
+
+    failed = card.annotate_bet({
+        "game_id": "g", "market_type": "spread", "side": "home", "edge": 0.08,
+        "spread_line": 5.5, "home_team": "WAS", "away_team": "PHI",
+        "gameday": "2026-12-13", "started": False, "checks_ok": False,
+        "check_reason": "usage invariant",
+    })
+    withheld = card.build_items(bets=[failed], lineups=[], slate_rows=[])
+    assert withheld[0]["status"] == "withheld"
+    assert withheld[0]["reason"] == "usage invariant"
+    assert withheld[0]["payload"]["pick_label"] == "WAS -5.5"
+
+    missing = card.annotate_bet({
+        "game_id": "g", "market_type": "moneyline", "side": "home", "edge": 0.05,
+        "home_team": "WAS", "away_team": "PHI",
+    })
+    assert missing["started"] is True
+    assert missing["pick_label"] == "WAS ML"
+
+
+def test_a_pick_that_leaves_the_card_is_superseded_and_logged_once():
+    live = [
+        {"id": "old", "ref_key": "bet:g:spread:away"},
+        {"id": "stay", "ref_key": "bet:g:total:over"},
+    ]
+    assert card.ids_to_supersede(live, [{"ref_key": "bet:g:total:over"}]) == ["old"]
+    previous = [{
+        "ref_key": "bet:g:spread:away", "status": "published", "game_id": "g",
+        "payload": {"pick_label": "PHI +5.5"},
+    }]
+    snaps = [Snapshot(k, NOW - timedelta(minutes=5), k) for k in freshness.GATED_KINDS]
+    report = orchestrator.execute(
+        2026, 14, now=NOW, snapshots=snaps,
+        kickoffs=[Kickoff("g", NOW + timedelta(days=2))],
+        runner=lambda args: "ok", bets=[], previous_items=previous, run_phases=lambda name: "ok",
+    )
+    assert report.items == []
+    assert report.events[0]["reason"] == "published pick left the card"
+
+
 def test_card_publishes_edge_and_withholds_a_veto_and_a_tied_debate(tmp_path: Path):
     bets = [
         {"game_id": "g1", "market_type": "spread", "side": "home", "edge": 0.04,

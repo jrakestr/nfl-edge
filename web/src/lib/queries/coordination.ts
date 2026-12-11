@@ -24,7 +24,7 @@ export async function freshnessSnapshot(season: number, week: number): Promise<F
       sql()`
         select exists (
           select 1 from raw.schedules
-          where season = ${season} and week = ${week} and game_type = 'REG'
+          where season = ${season} and week = ${week} and coalesce(game_type, '') <> 'PRE'
             and abs(extract(epoch from (
               ((gameday::timestamp + coalesce(gametime::time, time '13:00'))
                 at time zone 'America/New_York') - now()

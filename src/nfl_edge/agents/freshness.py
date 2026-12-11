@@ -105,7 +105,7 @@ def enforce(season: int, week: int, now: datetime | None = None) -> list[StaleFl
                (gameday::timestamp + coalesce(gametime::time, time '13:00'))
                  at time zone 'America/New_York' as kickoff
         from raw.schedules
-        where season = %s and week = %s and game_type = 'REG'
+        where season = %s and week = %s and coalesce(game_type, '') <> 'PRE'
         """,
         (season, week),
     )

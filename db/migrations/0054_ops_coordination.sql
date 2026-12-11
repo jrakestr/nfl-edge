@@ -126,13 +126,11 @@ from (
          (select max(captured_at) from raw.market_lines) as fetched_at
   union all
   select 'injuries',
-         (select max(ts) from (
-            select max(fetched_at) as ts
-            from raw.fantasypros_snapshots
-            where endpoint = 'injuries'
-            union all
-            select max(updated_at) from raw.player_overrides
-         ) injury_ts)
+         -- The injury pull only. player_overrides.updated_at also moves on a usage
+         -- edit or a status saved for another week, which would hide a stale pull.
+         (select max(fetched_at)
+          from raw.fantasypros_snapshots
+          where endpoint = 'injuries')
   union all
   select 'depth_chart',
          (select max(coalesce(dt, ingested_at)) from raw.depth_charts)

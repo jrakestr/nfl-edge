@@ -20,6 +20,54 @@ def _bet_key(bet: dict) -> str:
     return f"bet:{bet['game_id']}:{bet['market_type']}:{bet['side']}"
 
 
+def _signed_line(number: float) -> str:
+    if number == 0:
+        return "PK"
+    text = f"{abs(number):.1f}".rstrip("0").rstrip(".")
+    return f"+{text}" if number > 0 else f"-{text}"
+
+
+def annotate_bet(row: dict) -> dict:
+    """Fill line and pick_label from the market line and the two teams.
+
+    `started` and `checks_ok` are left as the query set them. A missing kickoff
+    counts as started so a bet cannot publish without a schedule row.
+    """
+    out = dict(row)
+    if out.get("gameday") is None and "started" not in out:
+        out["started"] = True
+    if out.get("pick_label"):
+        return out
+    market = out.get("market_type")
+    side = out.get("side")
+    home = out.get("home_team") or "home"
+    away = out.get("away_team") or "away"
+    if market == "spread" and out.get("spread_line") is not None:
+        home_number = -float(out["spread_line"])
+        number = home_number if side == "home" else -home_number
+        team = home if side == "home" else away
+        out["line"] = number
+        out["pick_label"] = f"{team} {_signed_line(number)}"
+    elif market == "total" and out.get("total_line") is not None:
+        total = float(out["total_line"])
+        word = "Over" if side == "over" else "Under"
+        out["line"] = total
+        out["pick_label"] = f"{word} {total:.1f}"
+    elif market == "moneyline":
+        team = home if side == "home" else away
+        out["line"] = 0
+        out["pick_label"] = f"{team} ML"
+    else:
+        out["pick_label"] = f"{away}@{home} {market} {side}"
+    return out
+
+
+def ids_to_supersede(live: list[dict], items: list[dict]) -> list[str]:
+    """Live card ids whose ref is absent from the new card. Those rows must not stay published."""
+    keep = {item["ref_key"] for item in items}
+    return [row["id"] for row in live if row.get("ref_key") not in keep]
+
+
 def _lineup_key(lineup: dict) -> str:
     return "lineup:" + str(lineup.get("lineup_id") or lineup.get("id"))
 
