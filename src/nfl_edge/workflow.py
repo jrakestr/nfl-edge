@@ -305,6 +305,35 @@ def _sync_salaries(ctx: Context, run: Runner) -> None:
         run(["overrides", *ctx.sw(), "--file", str(overrides)])
 
 
+def _week_run_ids(season: int, week: int) -> list[str]:
+    """Every sim for the week, oldest first. Grade picks the newest run before each kickoff."""
+    from .db import read_sql
+
+    df = read_sql(
+        "select run_id::text as run_id from model.sim_runs "
+        "where season = %s and week = %s order by created_at",
+        (season, week),
+    )
+    if df.is_empty():
+        return []
+    return [str(r["run_id"]) for r in df.to_dicts()]
+
+
+def _pull_week_draws(ctx: Context, run: Runner, week: int) -> None:
+    """Download every run's draws. The default pull is only the newest run."""
+    sw = ["--season", str(ctx.season), "--week", str(week)]
+    try:
+        ids = _week_run_ids(ctx.season, week)
+    except RuntimeError as e:
+        print(f"(soft) sim runs week {week}: {e}", flush=True)
+        ids = []
+    if not ids:
+        _soft(run, ["storage", "pull-draws", *sw])
+        return
+    for rid in ids:
+        _soft(run, ["storage", "pull-draws", *sw, "--run-id", rid])
+
+
 def _grade_finished(ctx: Context, run: Runner) -> None:
     """Grade each finished week that still has a pre-kickoff sim. Never sims those weeks."""
     try:
@@ -316,7 +345,7 @@ def _grade_finished(ctx: Context, run: Runner) -> None:
     graded = False
     for week in weeks:
         sw = ["--season", str(ctx.season), "--week", str(week)]
-        _soft(run, ["storage", "pull-draws", *sw])
+        _pull_week_draws(ctx, run, week)
         _soft(run, ["props", *sw])
         _soft(run, ["benchmark", "nflgamesim", *sw, "--refresh-actuals"])
         if _soft(run, ["grade", *sw]):
@@ -403,9 +432,12 @@ def _week_sync(ctx: Context, run: Runner) -> str | None:
         print("week-sync: sim skipped; board still priced on the current sim", flush=True)
     else:
         print("week-sync: no re-sim needed", flush=True)
+    drew = _soft(run, ["storage", "pull-draws", *sw])
     run(["lines", *sw])
-    if bp_ok:
+    if bp_ok and drew:
         _soft(run, ["props", *sw])
+    elif bp_ok:
+        print("week-sync: props skipped; draws were not downloaded", flush=True)
     return None
 
 

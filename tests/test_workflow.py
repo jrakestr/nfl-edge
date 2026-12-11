@@ -287,6 +287,7 @@ def test_week_sync_prices_the_board_without_a_sim_when_nothing_changed(slates, s
     assert ["ingest", "fantasypros-points", "--season", "2026", "--start", "1", "--end", "6"] in run.calls
     assert ["bettingpros", "--api", "--season", "2026", "--week", "7"] in run.calls
     assert not any(c[0] == "sim" for c in run.calls)
+    assert run.calls[-3] == ["storage", "pull-draws", "--season", "2026", "--week", "7"]
     assert run.calls[-2][0] == "lines"
     assert run.calls[-1] == ["props", "--season", "2026", "--week", "7"]
     assert sim_db["dropped"] == []
@@ -347,9 +348,14 @@ def test_week_sync_stops_before_the_sim_when_prop_lines_are_limited(slates, sim_
     assert not any(c[0] == "props" for c in run.calls)
 
 
-def test_week_sync_grades_a_finished_week_and_skips_a_sim_of_it(slates):
+def test_week_sync_grades_a_finished_week_and_skips_a_sim_of_it(slates, monkeypatch):
+    monkeypatch.setattr(W, "_week_run_ids", lambda s, w: ["older-run", "newer-run"])
     run = SyncRunner(ungraded="6\n")
     W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert ["storage", "pull-draws", "--season", "2026", "--week", "6",
+            "--run-id", "older-run"] in run.calls
+    assert ["storage", "pull-draws", "--season", "2026", "--week", "6",
+            "--run-id", "newer-run"] in run.calls
     assert ["grade", "--season", "2026", "--week", "6"] in run.calls
     assert ["player-bias", "--season", "2026"] in run.calls
     assert not any(c[:4] == ["sim", "--season", "2026", "--week", "6"] for c in run.calls)
