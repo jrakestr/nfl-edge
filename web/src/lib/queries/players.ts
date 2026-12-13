@@ -394,7 +394,7 @@ export async function oppPlusMinusByTeamPos(
 async function oppPlusMinusQuery(
   season: number,
   week: number,
-): Promise<Record<string, number>> {
+): Promise<Record<string, number> | null> {
   try {
     const rows = await sql()`
       with team_pos_game as (
@@ -428,7 +428,7 @@ async function oppPlusMinusQuery(
     }
     return out;
   } catch {
-    return {};
+    return null;
   }
 }
 
