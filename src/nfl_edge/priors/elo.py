@@ -246,8 +246,14 @@ def _projections() -> pl.DataFrame:
     )
 
 
-def attach_runs(schedule: list[dict], projections: list[dict]) -> list[dict]:
-    """Resolve each game to the newest pre-kickoff mean_spread. Missing run stays None."""
+def attach_runs(schedule: list[dict], projections: list[dict],
+                elo_by_run: dict[str, dict[str, float]] | None = None) -> list[dict]:
+    """Resolve each game to the newest pre-kickoff mean_spread. Missing run stays None.
+
+    `elo_by_run` is the rating already stored on that run's team snapshot. When it is
+    non-zero, the mean spread already includes the gap and the next update must not
+    add it again.
+    """
     from ..results.grade import kickoff_at, run_for_kickoff
 
     by_game: dict[str, list[dict]] = defaultdict(list)
@@ -264,16 +270,35 @@ def attach_runs(schedule: list[dict], projections: list[dict]) -> list[dict]:
         kick = kickoff_at(game.get("gameday"), game.get("gametime"), game.get("location"))
         run_id = run_for_kickoff(runs, kick)
         chosen = next((row for row in runs if row["run_id"] == run_id), None)
+        home, away = game["home_team"], game["away_team"]
+        chosen_id = None if chosen is None else chosen["run_id"]
         out.append({
             "game_id": game["game_id"],
             "season": int(game["season"]),
             "week": int(game["week"]),
-            "home_team": game["home_team"],
-            "away_team": game["away_team"],
+            "home_team": home,
+            "away_team": away,
             "actual_margin": actual,
-            "run_id": None if chosen is None else chosen["run_id"],
+            "run_id": chosen_id,
             "mean_spread": None if chosen is None else float(chosen["mean_spread"]),
+            "run_had_elo": run_already_had_elo(chosen_id, home, away, elo_by_run),
         })
+    return out
+
+
+def _run_elo() -> dict[str, dict[str, float]]:
+    df = read_sql(
+        """
+        select run_id::text as run_id, team, elo_rating::float8 as elo_rating
+        from model.run_team_inputs
+        where abs(coalesce(elo_rating, 0)) > 1e-9
+        """
+    )
+    out: dict[str, dict[str, float]] = {}
+    if df.is_empty():
+        return out
+    for row in df.to_dicts():
+        out.setdefault(str(row["run_id"]), {})[row["team"]] = float(row["elo_rating"])
     return out
 
 
@@ -282,11 +307,85 @@ def load_games() -> list[dict]:
     proj = _projections()
     if sched.is_empty():
         return []
-    return attach_runs(sched.to_dicts(), [] if proj.is_empty() else proj.to_dicts())
+    return attach_runs(
+        sched.to_dicts(),
+        [] if proj.is_empty() else proj.to_dicts(),
+        _run_elo(),
+    )
+
+
+def ratings_from_updates(updates: list[dict]) -> list[dict]:
+    """End-of-week rating from the stored ledger. The stored expected margin already
+    includes any gap that run used, so this does not add it again."""
+    rows = []
+    for update in updates:
+        move = float(update["k"]) * (float(update["actual_margin"]) - float(update["expected_margin"]))
+        season, week = int(update["season"]), int(update["week"])
+        rows.append({
+            "team": update["home_team"], "season": season, "week": week,
+            "rating": float(update["rating_home_before"]) + move,
+        })
+        rows.append({
+            "team": update["away_team"], "season": season, "week": week,
+            "rating": float(update["rating_away_before"]) - move,
+        })
+    return rows
+
+
+def ledger_chain_breaks(updates: list[dict]) -> int:
+    """Count games whose stored pre-game rating is not the prior week's ledger rating."""
+    prior: dict[str, tuple[tuple[int, int], float]] = {}
+    breaks = 0
+    ordered = sorted(updates, key=lambda row: (int(row["season"]), int(row["week"]), row["game_id"]))
+    recovered = {
+        (row["team"], row["season"], row["week"]): row["rating"]
+        for row in ratings_from_updates(ordered)
+    }
+    for update in ordered:
+        season, week = int(update["season"]), int(update["week"])
+        for team, before in (
+            (update["home_team"], float(update["rating_home_before"])),
+            (update["away_team"], float(update["rating_away_before"])),
+        ):
+            prev = prior.get(team)
+            if prev is not None and abs(before - prev[1]) > 1e-6:
+                breaks += 1
+            prior[team] = ((season, week), recovered[(team, season, week)])
+    return breaks
+
+
+def rows_to_restore(current: list[dict], recovered: list[dict]) -> list[dict]:
+    """Ratings to write back. Only a stored zero is replaced, and only when the
+    ledger has a value for that same team-week."""
+    stored = {
+        (row["team"], int(row["season"]), int(row["week"])): float(row["rating"])
+        for row in current
+    }
+    out = []
+    for row in recovered:
+        key = (row["team"], int(row["season"]), int(row["week"]))
+        if key not in stored or abs(stored[key]) > 1e-9:
+            continue
+        if abs(float(row["rating"])) <= 1e-9:
+            continue
+        out.append({
+            "team": key[0], "season": key[1], "week": key[2], "rating": float(row["rating"]),
+        })
+    return out
+
+
+def run_already_had_elo(run_id: str | None, home: str, away: str,
+                        elo_by_run: dict[str, dict[str, float]] | None) -> bool:
+    """True when that run's stored team snapshot already carried a rating gap."""
+    if not run_id or not elo_by_run:
+        return False
+    ratings = elo_by_run.get(str(run_id)) or {}
+    return abs(float(ratings.get(home, 0.0))) > 1e-9 or abs(float(ratings.get(away, 0.0))) > 1e-9
 
 
 def ratings_for_sim(ratings: dict[str, float], k: float) -> dict[str, float]:
-    """A step size of zero leaves the next game's margin unchanged."""
+    """Applying a rating is separate from storing one. A step size of zero leaves
+    the next game's margin unchanged."""
     if float(k) <= 0:
         return {}
     return {team: float(value) for team, value in ratings.items()}

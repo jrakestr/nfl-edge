@@ -1,4 +1,6 @@
 """Margin Elo: grading's point error moves a team rating the next sim reads."""
+from datetime import UTC, datetime
+
 import pytest
 
 from nfl_edge.config import load_yaml
@@ -123,6 +125,46 @@ def test_holdout_drops_a_step_size_that_does_not_help():
     score = _constant_miss(2026, margin=0.0)
     choice = elo.choose_k_holdout(fit, score, grid=(0.0, 0.2))
     assert choice["k"] == 0.0
+
+
+def test_ledger_rebuilds_the_rating_without_adding_the_gap_again():
+    updates, ratings, _skipped = elo.plan_week(
+        [{"game_id": "g1", "season": 2026, "week": 2, "home_team": "LAC", "away_team": "LV",
+          "actual_margin": -12.0, "run_id": "run-1", "mean_spread": 6.0}],
+        {"LV": 1.0, "LAC": 0.0}, k=0.2,
+    )
+    restored = {row["team"]: row["rating"] for row in elo.ratings_from_updates(updates)}
+    assert restored == {row["team"]: row["rating"] for row in ratings}
+    assert elo.ledger_chain_breaks(updates) == 0
+    assert elo.rows_to_restore(
+        [{"team": "LAC", "season": 2026, "week": 2, "rating": 0.0},
+         {"team": "LV", "season": 2026, "week": 2, "rating": 0.0},
+         {"team": "KC", "season": 2026, "week": 2, "rating": 1.5}],
+        elo.ratings_from_updates(updates),
+    ) == [
+        {"team": "LAC", "season": 2026, "week": 2, "rating": restored["LAC"]},
+        {"team": "LV", "season": 2026, "week": 2, "rating": restored["LV"]},
+    ]
+
+
+def test_snapshot_rating_marks_the_run_as_already_including_elo():
+    games = elo.attach_runs(
+        [{"game_id": "g1", "season": 2026, "week": 2, "home_team": "LAC", "away_team": "LV",
+          "home_score": 10, "away_score": 22, "gameday": "2026-09-20", "gametime": "13:00",
+          "location": "Home"}],
+        [{"run_id": "run-1", "created_at": datetime(2026, 9, 19, tzinfo=UTC),
+          "game_id": "g1", "mean_spread": 6.0}],
+        {"run-1": {"LAC": 1.2, "LV": -0.4}},
+    )
+    assert games[0]["run_had_elo"] is True
+    bare = elo.attach_runs(
+        [{"game_id": "g1", "season": 2026, "week": 2, "home_team": "LAC", "away_team": "LV",
+          "home_score": 10, "away_score": 22, "gameday": "2026-09-20", "gametime": "13:00",
+          "location": "Home"}],
+        [{"run_id": "run-1", "created_at": datetime(2026, 9, 19, tzinfo=UTC),
+          "game_id": "g1", "mean_spread": 6.0}],
+    )
+    assert bare[0]["run_had_elo"] is False
 
 
 def test_week_uses_the_rating_from_before_the_games():
