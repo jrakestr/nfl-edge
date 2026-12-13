@@ -50,17 +50,19 @@ def load_depth(season: int, week: int, positions: tuple[str, ...] = SKILL_DEPTH,
         return _finish(weekly, pos_map)
     daily = read_sql(
         """
-        with cutoff as (
-          select min(gameday) as gameday from raw.schedules where season = %s and week = %s
-        ), snap as (
-          select max(dt) as dt from raw.depth_charts d, cutoff
-          where d.season = %s and d.week is null and d.dt::date <= cutoff.gameday
+        with snap as (
+          select d.dt
+          from raw.depth_charts d
+          where d.season = %s and d.week is null
+            and d.dt < (((select min(gameday) from raw.schedules where season = %s and week = %s) + 1)::timestamp at time zone 'UTC')
+          order by d.dt desc
+          limit 1
         )
         select d.club_code as team, d.gsis_id as player_id, d.depth_position as position,
                d.depth_team as depth_rank
         from raw.depth_charts d join snap on snap.dt = d.dt
-        where d.season = %s and d.gsis_id is not null and d.depth_position = any(%s)
+        where d.season = %s and d.week is null and d.gsis_id is not null and d.depth_position = any(%s)
         """,
-        (season, week, season, season, list(positions)),
+        (season, season, week, season, list(positions)),
     )
     return _finish(daily, pos_map)
