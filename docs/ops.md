@@ -9,12 +9,26 @@ Five LaunchAgents on this Mac run the jobs below. Clock times are America/Phoeni
 GitHub → nfl-edge → Actions → **Run phase** → Run workflow: pick a phase (refresh, ingest,
 salaries, sim, lines, props, dfs, grade), optionally "run from here" through DFS, week, slate,
 draws, field size, iterations. One pipeline run at a time. DFS upload CSVs are attached to the
-run as an artifact. **Refresh** is the only schedule (daily 20:00 Phoenix, temporary; see
-STATUS.md) and also has its own button. Each run pulls odds, FantasyPros injuries into
+run as an artifact. **Refresh** stays daily at 20:00 Phoenix (temporary; see STATUS.md)
+and also has its own button. **Week sync** (`.github/workflows/week-sync.yml`) runs the
+catch-up at the checkpoints below, Phoenix time, and sims only when the injury check says
+so. Saturday 20:30 is the exception: that run always builds a new sim. A BettingPros daily
+limit skips the sim and still prices the board on the one already stored.
+
+| Phoenix | What |
+|---|---|
+| Sat 20:30 | Final sim, lines, props, 150 lineups per salary file |
+| Sun 09:45, 12:50, 13:10, 17:05 | 75 minutes before the 1:00, 4:05, 4:25, and 8:20 ET windows |
+| Mon 17:00, Thu 17:00 | 75 minutes before the 8:15 ET window |
+| Tue 09:00 | Grade last week |
+| Wed 15:00, Fri 12:00 | Injury-report pass |
+
+Each Refresh run pulls odds, FantasyPros injuries into
 `raw.player_overrides`, and DK salary files (fetched and loaded into `raw.dk_salaries`), and
-prints the change check; it does not re-sim.
-20:00 is after every inactives list, so inactives are pulled by hand (see Before kickoff). That
-scheduled run includes a full `ingest espn-league` (standings,
+prints the change check; that daily run does not re-sim.
+The 20:00 Refresh is after the inactives lists and does not re-sim. Week sync's checkpoint
+runs pull inactives and re-sim when the injury check says so (see the table above). Refresh
+includes a full `ingest espn-league` (standings,
 scores, rosters, transactions). The LOC page button dispatches `loc.yml`, which is that pull alone.
 
 Salary files come from the DK lobby: `nfl-edge dk-fetch` runs in every Refresh and in the
@@ -29,8 +43,9 @@ Check with `dig +short api.the-odds-api.com`.
 
 Repository secrets (Settings → Secrets and variables → Actions): `DATABASE_URL` (Supabase
 **session pooler** URI; the direct host is IPv6-only and unreachable from Actions),
-`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `ODDS_API_KEY`, `FANTASY_PROS_API_KEY`, `ESPN_S2`,
-`ESPN_SWID`. The repo is public: workflow logs are public, so nothing may print a secret.
+`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `ODDS_API_KEY`, `FANTASY_PROS_API_KEY`,
+`BETTING_PROS_API_KEY`, `ESPN_S2`, `ESPN_SWID`. The repo is public: workflow logs are public,
+so nothing may print a secret.
 
 The Mac LaunchAgents below stay until a full week has run from Actions.
 
@@ -42,21 +57,56 @@ The Mac LaunchAgents below stay until a full week has run from Actions.
 - `com.nfl-edge.loc-snapshot` — hourly, Thursday–Monday 06:00–19:59 — roster status history and the waiver pool — `output/cron-loc-snapshot.log`.
 - `com.nfl-edge.actuals-live` — every 3 minutes — `nfl-edge actuals-live`. Exits immediately outside Thu/Mon 19:00–24:00 ET and Sunday 12:00–24:00 ET, and when no game is live. Writes `raw.live_*` and `model.slate_actuals`. `output/cron-actuals.log`. GitHub Actions workflow `actuals-live` is the backup, every 5 minutes in those windows.
 
+## Update / catch-up
+
+Canonical order when I say "update", "update all stats", "catch up", or any
+full weekly refresh. Run on this Mac with `DATABASE_URL` unset. **Do not `sim`
+until steps 1–10 are done for the target week.** Soft failures (odds DNS,
+BettingPros 429) print the cause and stop the sim; do not skip ahead.
+
+Replace `W` with the board week (`nfl-edge current-week`). Catch-up weeks =
+completed REG weeks still missing stats, grades, FantasyPros, or BettingPros.
+
+1. `nfl-edge ingest --season 2026 --lines-only` (scores / schedule)
+2. `nfl-edge ingest --season 2026 --week N` for every catch-up week and for `W`
+3. Grade: `ungraded-completed` → for each week with finals,
+   `benchmark nflgamesim --refresh-actuals` then `grade`
+4. FantasyPros (all of these, current `W`; also backfill missing catch-up weeks):
+   - `ingest fantasypros-status --season 2026 --week W`
+   - `ingest fantasypros-injury-reports --season 2026 --week W`
+   - `benchmark fantasypros --season 2026 --week W`
+   - `ingest fantasypros-rankings --season 2026 --week W`
+   - `ingest fantasypros-news`
+   - `ingest fantasypros-points --season 2026 --start 1 --end <last completed>`
+5. BettingPros: `nfl-edge bettingpros --api --season 2026 --week W` (and each
+   catch-up week still empty in `model.market_props`). Daily 429 → stop; retry
+   after the limit resets; do not sim while wk `W` props are still missing if
+   the ask was to update props/API data.
+6. `nfl-edge ingest odds-api --markets h2h,spreads,totals --regions us`
+7. `nfl-edge dk-fetch --week W` (else `storage pull-salaries`), then
+   `dk-salaries --slate <key> --salaries-only` per file, then `--merge-status`
+8. `nfl-edge ingest espn-league --season 2026`
+9. `nfl-edge change-check --week W` (report; re-sim path only after this list)
+10. **Then** `nfl-edge sim --season 2026 --week W --draws 20000`
+11. `nfl-edge storage push-draws --week W`
+12. `nfl-edge lines --season 2026 --week W` (always last among pricing steps)
+13. `nfl-edge props --season 2026 --week W` (optional CSV if present)
+14. DFS per unlocked slate when the ask includes lineups / week build
+
 ## Weekly checklist
 
 Replace `W` with the NFL week. Run on this Mac with `DATABASE_URL` unset. `lines` is last in each hand run: edges and verdicts stay keyed to the line they were computed against.
 
 Sunday verdicts that were never persisted: `nfl-edge lines --close --run <run_id>` (pre-kickoff snapshot only; marked `backfilled`).
 
-Tuesday, after the 09:00 grade agent:
-
-1. `nfl-edge sim --season 2026 --week W --draws 20000`
-2. `nfl-edge lines --season 2026 --week W`
+Tuesday, after the 09:00 grade agent: run [Update / catch-up](#update--catch-up)
+through lines (steps 1–12). Do not jump to `sim`.
 
 Wednesday / Friday, after the injury report:
 
-3. `nfl-edge ingest fantasypros-status --season 2026 --week W`, then `nfl-edge change-check --week W`
-4. When the change check says `re-sim suggested` for a game that has not started, repeat steps 1 and 2.
+1. `nfl-edge ingest fantasypros-status --season 2026 --week W`, then `nfl-edge change-check --week W`
+2. When the change check says `re-sim suggested` for a game that has not started,
+   pull FantasyPros status + BettingPros + odds again, then sim and lines.
 
 A manual overrides CSV (`nfl-edge overrides`, below) is only for correcting FantasyPros.
 

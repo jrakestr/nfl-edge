@@ -64,7 +64,19 @@ export type ReviewContest = {
   placesPaid: number | null;
   /** Null when the contest came from the gamecenter API (no full field, no 99th-percentile line). */
   top1Score: number | null;
+  /** Place whose score is the top 1% line. Null on an API load. */
+  top1Rank: number | null;
   cashScore: number | null;
+};
+
+/** What the built lineups would have won in the selected contest, and what a full entry set costs. */
+export type ContestStake = {
+  prizes: number;
+  entryFee: number | null;
+  maxEntries: number | null;
+  entryCost: number | null;
+  net: number | null;
+  top1Prize: number | null;
 };
 
 export type ContestPlayer = {
@@ -86,6 +98,10 @@ export type ReviewData = {
   contests: ReviewContest[];
   contest: ReviewContest | null;
   contestPlayers: ContestPlayer[];
+  /** Place a score of `best` would have taken in the selected contest. Null without a field. */
+  bestPlace: number | null;
+  /** Null when the prize chart or the field could not be read. */
+  stake: ContestStake | null;
 };
 
 export const nameKey = (name: string): string => name.trim().toLowerCase();

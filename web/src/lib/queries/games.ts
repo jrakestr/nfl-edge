@@ -1,3 +1,4 @@
+import { cached, RUN_TTL, weekTag } from "@/lib/cache";
 import { sql } from "@/lib/db";
 
 export type NgsScore = {
@@ -60,6 +61,18 @@ export async function ngsByGame(gameIds: string[]): Promise<Record<string, NgsSc
  * computed 100% from free `raw.team_game_agg` rows strictly before `week` (`week < W`).
  */
 export async function trenchRanksForWeek(
+  season: number,
+  week: number,
+): Promise<Record<string, TrenchTeamRank>> {
+  return (
+    (await cached(["trenchRanksForWeek", season, week], () => trenchRanksQuery(season, week), {
+      tags: [weekTag(season, week)],
+      revalidate: RUN_TTL,
+    })) ?? {}
+  );
+}
+
+async function trenchRanksQuery(
   season: number,
   week: number,
 ): Promise<Record<string, TrenchTeamRank>> {
@@ -172,7 +185,10 @@ export async function vegasMovementByGame(
                m.spread_line::float8 as spread_line,
                m.total_line::float8 as total_line
         from raw.market_lines m
-        join model.market_lines_latest l on l.game_id = m.game_id
+        join (
+          select game_id, source, bookmaker from model.market_lines_latest
+          where game_id = any(${gameIds})
+        ) l on l.game_id = m.game_id
         where m.game_id = any(${gameIds})
           and m.source = l.source
           and m.bookmaker is not distinct from l.bookmaker

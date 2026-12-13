@@ -1,39 +1,20 @@
 import { teamOpponents } from "./pool";
-import type { OptPlayer, SolveControls } from "./types";
+import type { GameScriptKind, GameStance, OptPlayer, ScriptMode, ShowdownScriptKind, SolveControls } from "./types";
 
-/**
- * Hand-built game script presets per game or per team:
- *
- *Classic (`game_id`):
- * - `shootout`: Primary game stack — forces the QB from `scriptTeam` (or either team in that game)
- *   + 2 same-team pass catchers + 1 opposing pass catcher/RB, and tilts both teams toward their
- *   upside (p90) while penalizing both DSTs in that game.
- * - `control`: Game-control / blowout script for `scriptTeam` — forces `scriptTeam` RB + `scriptTeam` DST
- *   (or boosts them + penalizes opposing pass game when soft), tilting `scriptTeam` rushing/defense
- *   and the trailing opponent's passing catch-up.
- * - `grind`: Low-event defensive slugfest — caps total players from this game to <= 2, excludes QBs
- *   from this game, and tilts RBs/DSTs toward floor/upside while fading WRs.
- * - `fade`: Full game fade — caps non-DST players from this game to 0 (or excludes everyone not locked).
- *
- * Showdown (`showdownScript`):
- * - `shootout`: 3–3 or 4–2 passing duel — forces both QBs (or 1 QB + pass catchers on both sides),
- *   excludes DSTs from Captain, and tilts pass catchers toward p90 ceiling.
- * - `home_control` / `away_control`: Leading team (`home` or `away`) scripts a 4–2 or 5–1 onslaught —
- *   forces ≥ 4 players from the leading team, boosts leading RB + DST + K, and tilts trailing team's
- *   pass catchers (WR/TE) over trailing RBs.
- * - `defensive`: Low-scoring field-position battle — boosts RBs, DSTs, and Kickers into the core and
- *   penalizes WR3/4 ceiling darts.
- */
-export type GameScriptKind = "shootout" | "control" | "grind" | "fade";
+export type { GameScriptKind, GameStance, ScriptMode, ShowdownScriptKind };
 
-export type ShowdownScriptKind = "shootout" | "home_control" | "away_control" | "defensive";
+/** Whether a Classic stance enforces hard MILP roster constraints (vs. Soft projection tilt only). */
+export function isStanceHard(stance: GameStance, scriptMode: ScriptMode = "smart"): boolean {
+  if (stance.hard !== undefined) return stance.hard;
+  if (scriptMode === "hard") return true;
+  if (scriptMode === "soft") return false;
+  return stance.script === "shootout";
+}
 
-export type GameStance = {
-  gameId: string;
-  script: GameScriptKind;
-  /** For `shootout` (which QB leads the stack, optional) or `control` (which team controls the game). */
-  team?: string | null;
-};
+/** Whether a Showdown script enforces hard MILP roster constraints. */
+export function isShowdownScriptHard(scriptMode: ScriptMode = "smart"): boolean {
+  return scriptMode !== "soft";
+}
 
 export type SlateGameContext = {
   gameId: string;
@@ -42,6 +23,7 @@ export type SlateGameContext = {
   kickoff: string | null;
   marketSpread: number | null;
   marketTotal: number | null;
+  marketLineIsFair?: boolean;
   fairSpread: number | null;
   fairTotal: number | null;
 };
@@ -80,6 +62,7 @@ export function slateGamesFromPool(
       kickoff: p.gameday && p.gametime ? `${p.gameday} ${p.gametime}` : p.gameday ?? null,
       marketSpread: p.marketSpread ?? null,
       marketTotal: p.marketTotal ?? null,
+      marketLineIsFair: Boolean(p.marketLineIsFair),
       fairSpread: fair?.fairSpread ?? null,
       fairTotal: fair?.fairTotal ?? null,
     });
@@ -214,27 +197,29 @@ export function scriptAdjustedObjective(
 
 /** Human-readable summary of what the active game scripts enforce in the MILP. */
 export function describeActiveScripts(controls: SolveControls, showdown: boolean): string[] {
+  const mode = controls.scriptMode ?? "smart";
   if (showdown) {
     const sd = controls.showdownScript;
     if (!sd) return [];
+    const softNote = mode === "soft" ? " (Soft — projection tilt only)" : "";
     if (sd === "shootout") {
       return [
-        "Shootout script: requires ≥ 1 QB, ≥ 3 pass catchers (WR/TE), blocks DST from Captain, and tilts pass game toward p90 ceiling.",
+        `Shootout script${softNote}: ${mode === "soft" ? "tilts" : "requires ≥ 1 QB, ≥ 3 pass catchers (WR/TE), blocks DST from Captain, and tilts"} pass game toward p90 ceiling.`,
       ];
     }
     if (sd === "away_control") {
       return [
-        "Away control script: requires 4–5 Away players, boosts Away RB/DST toward ceiling, and limits Home to pass-game bring-backs.",
+        `Away control script${softNote}: ${mode === "soft" ? "boosts" : "requires 4–5 Away players, boosts"} Away RB/DST toward ceiling, and tilts Home pass-game bring-backs.`,
       ];
     }
     if (sd === "home_control") {
       return [
-        "Home control script: requires 4–5 Home players, boosts Home RB/DST toward ceiling, and limits Away to pass-game bring-backs.",
+        `Home control script${softNote}: ${mode === "soft" ? "boosts" : "requires 4–5 Home players, boosts"} Home RB/DST toward ceiling, and tilts Away pass-game bring-backs.`,
       ];
     }
     if (sd === "defensive") {
       return [
-        "Defensive grind script: requires ≥ 1 RB or DST, caps total WRs at ≤ 3, and tilts RBs/DSTs toward ceiling.",
+        `Defensive grind script${softNote}: ${mode === "soft" ? "tilts" : "requires ≥ 1 RB or DST and tilts"} RBs/DSTs toward ceiling.`,
       ];
     }
     return [];
@@ -243,22 +228,33 @@ export function describeActiveScripts(controls: SolveControls, showdown: boolean
   const out: string[] = [];
   for (const s of controls.gameScripts ?? []) {
     const label = s.gameId.split("_").slice(2).join(" @ ");
+    const hard = isStanceHard(s, mode);
     if (s.script === "shootout") {
       const who = s.team ? `${s.team} QB` : `${label} QB`;
       out.push(
-        `${label} Shootout: locks ${who} + ≥ 2 same-team WR/TE + ≥ 1 bring-back, blocks both DSTs, and tilts pass catchers toward p90.`,
+        hard
+          ? `${label} Shootout (Hard): locks ${who} + ≥ 2 same-team WR/TE + ≥ 1 bring-back, blocks both DSTs, and tilts pass catchers toward p90.`
+          : `${label} Shootout (Soft): tilts ${who} and pass catchers toward p90 and fades DSTs without hard roster locks.`,
       );
     } else if (s.script === "control") {
       const who = s.team ?? label;
       out.push(
-        `${label} Control (${who}): requires ≥ 1 ${who} RB, blocks ${who}'s opposing RB, boosts ${who} RB + DST toward p90, and tilts trailing WR/TE catch-up.`,
+        hard
+          ? `${label} Control (${who}, Hard): requires ≥ 1 ${who} RB, blocks ${who}'s opposing RB, boosts ${who} RB + DST toward p90, and tilts trailing WR/TE catch-up.`
+          : `${label} Control (${who}, Soft): boosts ${who} RB + DST toward p90 and fades opposing RB without hard locks.`,
       );
     } else if (s.script === "grind") {
       out.push(
-        `${label} Grind: caps game at ≤ 2 players, excludes QBs from ${label}, and tilts RBs/DSTs over WRs.`,
+        hard
+          ? `${label} Grind (Hard): caps game at ≤ 2 players, excludes QBs from ${label}, and tilts RBs/DSTs over WRs.`
+          : `${label} Grind (Soft): tilts RBs/DSTs upward and fades QBs/WRs without hard player caps.`,
       );
     } else if (s.script === "fade") {
-      out.push(`${label} Fade: excludes all unlocked offensive players from ${label}.`);
+      out.push(
+        hard
+          ? `${label} Fade (Hard): excludes all unlocked offensive players from ${label}.`
+          : `${label} Fade (Soft): heavily penalizes ${label} players toward their p25 floor.`,
+      );
     }
   }
   return out;

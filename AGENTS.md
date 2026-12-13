@@ -22,14 +22,27 @@ DFS and showdown, and every run is graded against results and closing lines.
   or anything that needs a secret only I have.
 - Plans use exactly: `## User story`, `## Acceptance criteria`, `## Steps`, `## Unresolved Questions`.
   Format details: [workflow](docs/agents/workflow.md).
-- Done = the checks above for the todo's area are green, plus a 3-line summary
-  (changed / verified / deferred).
+- **Plain English always**: write every response, status table, and 3-line summary
+  in plain everyday English. Say *what happened, what is blocked, and what to do
+  next* in normal words ("BettingPros hit its daily download limit, so Week 10
+  prop odds couldn't download and the re-sim waited"), not internal jargon, raw
+  SQL table names (`raw.external_games`, `model.prop_edges`), internal step labels
+  ("Phase C"), or HTTP status codes ("429 fail-closed"). Include a file path or
+  command only when I actually need to run or open it.
+- Done = the checks above for the todo's area are green, plus a 3-line plain-English
+  summary (what changed / what was checked / what is still waiting and why).
 - As-of rule: week W of season S reads only `season < S OR (season = S AND week < W)`.
 - Fail closed: if data is missing, ambiguous or partial, stop and name what's
   missing. Never guess, substitute or publish partial output.
 - Never print secrets, API keys or request URLs that contain keys.
 - DK salaries come from `nfl-edge dk-fetch`. Never ask for a CSV export.
 - Inactives come from `nfl-edge ingest fantasypros-status`, run at kickoff minus 75 minutes.
+- "Update", "catch up", "update stats", or any weekly refresh: finish
+  [docs/ops.md#update--catch-up](docs/ops.md#update--catch-up) **before** `sim`.
+  That block includes nflverse ingest, FantasyPros (status, injury-reports,
+  projections, rankings, news, points), BettingPros `--api`, odds, DK salaries,
+  and ESPN. Never sim on a partial pull. A 429 / soft API failure is named and
+  does not unlock a sim that still needs that feed for the board.
 - Report a failure with its cause. Reproduce it, check DNS (`dig +short <host>`) and
  the latest Actions log (`gh run view`) before calling something broken.
 
@@ -46,6 +59,7 @@ DFS and showdown, and every run is graded against results and closing lines.
 | `web/` | [docs/agents/web.md](docs/agents/web.md) + [docs/design-system.md](docs/design-system.md) |
 | Env, DB, deploy, LLMs | [docs/agents/infra.md](docs/agents/infra.md) |
 | Ops scripts | [docs/ops.md](docs/ops.md) |
+| Update / catch-up (before any sim) | [docs/ops.md#update--catch-up](docs/ops.md#update--catch-up) + [`.cursor/skills/week-sync/SKILL.md`](.cursor/skills/week-sync/SKILL.md) |
 | Pre-game checks | [docs/ops.md#before-kickoff](docs/ops.md#before-kickoff) |
 
 Durable rules live in these files. Weekly checklists, open incidents and

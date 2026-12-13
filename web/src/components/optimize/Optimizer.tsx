@@ -14,9 +14,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatUploadCsv, uploadFilename } from "@/lib/dfs-upload";
+import { OPTIMIZER_V2_ENABLED } from "@/lib/config";
 import { fallbackNotice } from "@/lib/slate";
 import { useSlatePicks } from "@/lib/slate-picks";
-import { classicForcedInError, flexConstructionError } from "@/lib/optimize/classic";
+import { classicForcedInError, flexConstructionError, scriptExemptIds } from "@/lib/optimize/classic";
 import {
   CONSTRUCTION_LABEL,
   profile,
@@ -27,7 +28,6 @@ import {
 import { applySolveControls, parseSolveControls } from "@/lib/optimize/controls-url";
 import { POINT_SOURCE_LABEL, POINT_SOURCES, projectionPoints } from "@/lib/optimize/points";
 import { PROJECTION_MINIMUM, defenseOnDkPoints, poolFromPlayers } from "@/lib/optimize/pool";
-import { solveSlate } from "@/lib/optimize/solve";
 import { type FlexPos, type SolveControls, type SolvedLineup } from "@/lib/optimize/types";
 import { useUrlBoundState } from "@/lib/url-bound-state";
 import type { SlateCorr } from "@/lib/optimize/stack-suggestions";
@@ -71,6 +71,39 @@ function numField(
   );
 }
 
+function optionalNumField(
+  label: string,
+  value: number | null | undefined,
+  onChange: (n: number | null) => void,
+  min: number,
+  max: number,
+  step = 1,
+  placeholder = "Off",
+) {
+  return (
+    <label className="flex min-w-24 flex-col gap-1">
+      <span className="t-colhead text-muted-foreground">{label}</span>
+      <Input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        placeholder={placeholder}
+        value={value ?? ""}
+        onChange={(e) => {
+          const raw = e.target.value.trim();
+          if (!raw) {
+            onChange(null);
+            return;
+          }
+          const n = Number(raw);
+          if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n)));
+        }}
+      />
+    </label>
+  );
+}
+
 export function Optimizer({
   week,
   site,
@@ -83,6 +116,7 @@ export function Optimizer({
   simLineups = [],
   teams = {},
   positions = {},
+  salaryNames = [],
   fallbackFrom = null,
   buildInProgress = false,
   strip = [],
@@ -98,11 +132,12 @@ export function Optimizer({
   simLineups?: DfsLineup[];
   teams?: Record<string, string>;
   positions?: Record<string, string>;
+  salaryNames?: string[];
   fallbackFrom?: string | null;
   buildInProgress?: boolean;
   strip?: StripGame[];
 }) {
-  const showdown = slate === "showdown";
+  const showdown = slate.startsWith("showdown");
   const { picks, setPicks } = useSlatePicks(slateId);
   const { selected: selectedGames } = useGamesSelection();
   const [controls, setControls] = useUrlBoundState({
@@ -180,6 +215,36 @@ export function Optimizer({
 
   const kind = showdown ? "showdown" : "classic";
   const drifted = profileDrift(controls, kind);
+  const exemptNames = useMemo(() => {
+    const ids = scriptExemptIds(
+      pool,
+      { ...controls, locks: picks.lock, excludes: picks.excl, stackIds: picks.stack },
+      showdown,
+    );
+    if (ids.size === 0) return [];
+    return pool.filter((p) => ids.has(p.player_dk_id)).map((p) => p.name);
+  }, [pool, controls, picks.lock, picks.excl, picks.stack, showdown]);
+
+  const poolByDk = useMemo(() => new Map(pool.map((p) => [p.player_dk_id, p])), [pool]);
+
+  function lineupGuardrailPills(lu: SolvedLineup): string[] {
+    if (!OPTIMIZER_V2_ENABLED || showdown) return [];
+    const pills: string[] = [];
+    if (controls.noRbVsDst) pills.push("No RB vs DST");
+    if (controls.maxPerGame != null && controls.maxPerGame > 0) {
+      const counts = new Map<string, number>();
+      for (const pl of lu.players) {
+        const gid = poolByDk.get(pl.dk_id)?.game_id;
+        if (gid) counts.set(gid, (counts.get(gid) ?? 0) + 1);
+      }
+      const peak = counts.size ? Math.max(...counts.values()) : 0;
+      pills.push(`${peak}/${controls.maxPerGame} max/game`);
+    }
+    if (controls.maxLineupOwn != null && controls.maxLineupOwn > 0) {
+      pills.push(`Own <= ${controls.maxLineupOwn}%`);
+    }
+    return pills;
+  }
 
   async function generate() {
     const visibleIds = new Set(visible.map((p) => p.player_dk_id).filter((id): id is string => Boolean(id)));
@@ -238,7 +303,8 @@ export function Optimizer({
     setBusy(true);
     setError(null);
     try {
-      const result = await solveSlate(pool, live, showdown);
+      const { solveSlate } = await import("@/lib/optimize/solve");
+      const result = await solveSlate(pool, live, showdown, Math.random, pairs);
       setYours(result);
       setSelected(new Set(result.map((l) => l.lineup_id)));
       setTab("yours");
@@ -372,6 +438,17 @@ export function Optimizer({
               No QB vs opposing DST
             </label>
           ) : null}
+          {!showdown && OPTIMIZER_V2_ENABLED ? (
+            <label className="flex items-center gap-2 pb-1 t-body text-foreground">
+              <input
+                type="checkbox"
+                className="size-4"
+                checked={Boolean(controls.noRbVsDst)}
+                onChange={(e) => patch({ noRbVsDst: e.target.checked })}
+              />
+              No RB vs opposing DST
+            </label>
+          ) : null}
           {!showdown ? (
             <label className="flex items-center gap-2 pb-1 t-body text-foreground">
               <input
@@ -383,6 +460,45 @@ export function Optimizer({
               Require stacked group
             </label>
           ) : null}
+          {!showdown && OPTIMIZER_V2_ENABLED
+            ? optionalNumField(
+                "Max / game",
+                controls.maxPerGame,
+                (maxPerGame) => patch({ maxPerGame }),
+                2,
+                6,
+              )
+            : null}
+          {OPTIMIZER_V2_ENABLED
+            ? optionalNumField(
+                "Max own %",
+                controls.maxLineupOwn,
+                (maxLineupOwn) => patch({ maxLineupOwn }),
+                10,
+                300,
+                5,
+              )
+            : null}
+          {OPTIMIZER_V2_ENABLED
+            ? numField(
+                "Leverage",
+                controls.leverageWeight ?? 0,
+                (leverageWeight) => patch({ leverageWeight }),
+                0,
+                2,
+                0.25,
+              )
+            : null}
+          {OPTIMIZER_V2_ENABLED
+            ? numField(
+                "Stack corr",
+                controls.corrWeight ?? 0,
+                (corrWeight) => patch({ corrWeight }),
+                0,
+                2,
+                0.25,
+              )
+            : null}
           <Button type="button" disabled={busy || pool.length === 0} onClick={generate}>
             {busy ? "Solving…" : "Generate"}
           </Button>
@@ -425,6 +541,14 @@ export function Optimizer({
           Pool {pool.length} · locked {picks.lock.length} · excluded {picks.excl.length}
         </p>
         <p className="t-caption">Max exposure does not apply to locked players or a required stack.</p>
+        {exemptNames.length > 0 ? (
+          <p className="t-caption text-foreground">
+            <span className="mr-1.5 rounded-sm bg-muted px-1.5 py-0.5 font-medium">
+              Script Locked (Exempt from {controls.maxExposure}% Cap)
+            </span>
+            {exemptNames.join(", ")}
+          </p>
+        ) : null}
         <StackSuggestions
           players={players}
           pairs={pairs}
@@ -471,8 +595,10 @@ export function Optimizer({
                   })
                 }
                 slate={slate}
+                names={salaryNames}
                 ownershipSum={lu.ownership_sum}
                 projLabel={controls.points === "dk" ? "Proj" : POINT_SOURCE_LABEL[controls.points]}
+                guardrailPills={lineupGuardrailPills(lu)}
               />
             ))
           )}
@@ -483,7 +609,7 @@ export function Optimizer({
           ) : (
             simLineups.map((lu) => (
               <div key={lu.lineup_id} className="flex flex-col gap-2">
-                <LineupCard lineup={lu} teams={teams} positions={positions} slate={slate} />
+                <LineupCard lineup={lu} teams={teams} positions={positions} slate={slate} names={salaryNames} />
                 <Button type="button" size="sm" variant="outline" onClick={() => startFrom(lu)}>
                   Start from this lineup
                 </Button>

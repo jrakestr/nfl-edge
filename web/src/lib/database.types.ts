@@ -730,6 +730,78 @@ export type Database = {
           },
         ]
       }
+      edge_calibration_audit: {
+        Row: {
+          computed_at: string
+          edge_bucket: string
+          fade_losses: number
+          fade_roi: number | null
+          fade_roi_ci_hi: number | null
+          fade_roi_ci_lo: number | null
+          fade_wins: number
+          hit_ci_hi: number | null
+          hit_ci_lo: number | null
+          hit_rate: number | null
+          losses: number
+          market_type: string
+          n: number
+          price_band: string
+          season: number
+          significant: boolean
+          sim_roi: number | null
+          sim_roi_ci_hi: number | null
+          sim_roi_ci_lo: number | null
+          weeks_included: number
+          wins: number
+        }
+        Insert: {
+          computed_at?: string
+          edge_bucket: string
+          fade_losses: number
+          fade_roi?: number | null
+          fade_roi_ci_hi?: number | null
+          fade_roi_ci_lo?: number | null
+          fade_wins: number
+          hit_ci_hi?: number | null
+          hit_ci_lo?: number | null
+          hit_rate?: number | null
+          losses: number
+          market_type: string
+          n: number
+          price_band: string
+          season: number
+          significant?: boolean
+          sim_roi?: number | null
+          sim_roi_ci_hi?: number | null
+          sim_roi_ci_lo?: number | null
+          weeks_included: number
+          wins: number
+        }
+        Update: {
+          computed_at?: string
+          edge_bucket?: string
+          fade_losses?: number
+          fade_roi?: number | null
+          fade_roi_ci_hi?: number | null
+          fade_roi_ci_lo?: number | null
+          fade_wins?: number
+          hit_ci_hi?: number | null
+          hit_ci_lo?: number | null
+          hit_rate?: number | null
+          losses?: number
+          market_type?: string
+          n?: number
+          price_band?: string
+          season?: number
+          significant?: boolean
+          sim_roi?: number | null
+          sim_roi_ci_hi?: number | null
+          sim_roi_ci_lo?: number | null
+          weeks_included?: number
+          wins?: number
+        }
+        Relationships: []
+      }
       edges: {
         Row: {
           created_at: string | null
@@ -803,6 +875,7 @@ export type Database = {
           k: number
           rating_away_before: number
           rating_home_before: number
+          run_had_elo: boolean
           run_id: string
           season: number
           week: number
@@ -816,6 +889,7 @@ export type Database = {
           k: number
           rating_away_before: number
           rating_home_before: number
+          run_had_elo?: boolean
           run_id: string
           season: number
           week: number
@@ -829,6 +903,7 @@ export type Database = {
           k?: number
           rating_away_before?: number
           rating_home_before?: number
+          run_had_elo?: boolean
           run_id?: string
           season?: number
           week?: number
@@ -932,6 +1007,83 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "fair_props_run_id_fkey"
+            columns: ["run_id"]
+            isOneToOne: false
+            referencedRelation: "sim_runs"
+            referencedColumns: ["run_id"]
+          },
+        ]
+      }
+      game_grades: {
+        Row: {
+          actual_margin: number
+          actual_total: number
+          away_team: string
+          game_id: string
+          graded_at: string
+          home_team: string
+          market_spread: number | null
+          market_spread_err: number | null
+          market_total: number | null
+          market_total_err: number | null
+          max_edge_pct: number | null
+          run_id: string
+          season: number
+          sim_spread: number
+          sim_total: number
+          spread_err: number
+          spread_gap: number | null
+          total_err: number
+          total_gap: number | null
+          week: number
+        }
+        Insert: {
+          actual_margin: number
+          actual_total: number
+          away_team: string
+          game_id: string
+          graded_at?: string
+          home_team: string
+          market_spread?: number | null
+          market_spread_err?: number | null
+          market_total?: number | null
+          market_total_err?: number | null
+          max_edge_pct?: number | null
+          run_id: string
+          season: number
+          sim_spread: number
+          sim_total: number
+          spread_err: number
+          spread_gap?: number | null
+          total_err: number
+          total_gap?: number | null
+          week: number
+        }
+        Update: {
+          actual_margin?: number
+          actual_total?: number
+          away_team?: string
+          game_id?: string
+          graded_at?: string
+          home_team?: string
+          market_spread?: number | null
+          market_spread_err?: number | null
+          market_total?: number | null
+          market_total_err?: number | null
+          max_edge_pct?: number | null
+          run_id?: string
+          season?: number
+          sim_spread?: number
+          sim_total?: number
+          spread_err?: number
+          spread_gap?: number | null
+          total_err?: number
+          total_gap?: number | null
+          week?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "game_grades_run_id_fkey"
             columns: ["run_id"]
             isOneToOne: false
             referencedRelation: "sim_runs"

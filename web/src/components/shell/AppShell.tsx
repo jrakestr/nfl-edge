@@ -48,7 +48,6 @@ export function AppShell({
 
   return (
     <PageActionsProvider>
-      <Suspense>
       <GamesSelectionProvider>
       <div
         className="flex min-h-screen"
@@ -57,14 +56,15 @@ export function AppShell({
       >
         <Sidebar collapsed={collapsed} onToggle={toggle} footer={sidebarFooter} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar />
+          <Suspense fallback={<div className="h-[var(--topbar-height)] border-b" />}>
+            <TopBar />
+          </Suspense>
           <main className="flex-1 p-5">
             <div className="mx-auto flex max-w-[1280px] flex-col gap-4">{children}</div>
           </main>
         </div>
       </div>
       </GamesSelectionProvider>
-      </Suspense>
     </PageActionsProvider>
   );
 }

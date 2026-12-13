@@ -3,7 +3,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Optimizer } from "@/components/optimize/Optimizer";
 import { SlateSelector } from "@/components/shell/SlateSelector";
 import { CURRENT_SEASON } from "@/lib/config";
-import { dfsLineups, salaryLookup, salaryPositions, slateCorrelations, slateGameInfos, slateId, slatesForWeek } from "@/lib/queries/dfs";
+import { dfsLineups, dkPlayerNames, salaryLookup, salaryPositions, slateCorrelations, slateGameInfos, slateId, slatesForWeek } from "@/lib/queries/dfs";
 import { blendPoints } from "@/lib/player-edit";
 import { editsByPlayer, fpByPlayer, missByPlayer, ngsByPlayer, slatePlayers, sourceWeightsByPosition } from "@/lib/queries/players";
 import { stripGames } from "@/lib/queries/strip-games";
@@ -35,6 +35,28 @@ export default async function Page({
   const season = Number.isInteger(seasonParam) && seasonParam > 2000 ? seasonParam : CURRENT_SEASON;
   const siteKey = "dk";
   const weekOk = Number.isInteger(week) && week >= 1 && week <= 22;
+  const weekSide = weekOk
+    ? Promise.all([
+        stripGames(season, week),
+        dkPlayerNames(siteKey, season, week),
+        missByPlayer(season, week),
+        editsByPlayer(season, week),
+        sourceWeightsByPosition(season, week),
+      ])
+    : Promise.resolve([
+        [],
+        [] as string[],
+        {} as Record<string, number>,
+        {} as Record<string, number>,
+        {} as Awaited<ReturnType<typeof sourceWeightsByPosition>>,
+      ] as [
+        Awaited<ReturnType<typeof stripGames>>,
+        string[],
+        Record<string, number>,
+        Record<string, number>,
+        Awaited<ReturnType<typeof sourceWeightsByPosition>>,
+      ]);
+  weekSide.catch(() => {});
   const available = weekOk ? await slatesForWeek(season, week, siteKey) : [];
   const requested = requestedSlate(pathSlate, one(sp.slate));
   const resolved = resolveSlate(requested, available);
@@ -56,21 +78,25 @@ export default async function Page({
   const picked = weekOk ? await lineupRunForWeek(season, week, siteKey, sid, one(sp.run)) : null;
   const run = picked?.run ?? null;
 
-  const [players, simLineups, lookup, chips, infos] = await Promise.all([
-    run ? slatePlayers(run.run_id, siteKey, sid) : Promise.resolve([]),
-    run ? dfsLineups(run.run_id, siteKey, sid) : Promise.resolve([]),
-    run ? salaryLookup(siteKey, sid) : Promise.resolve({} as Awaited<ReturnType<typeof salaryLookup>>),
-    weekOk ? stripGames(season, week) : Promise.resolve([]),
-    sid ? slateGameInfos(siteKey, sid) : Promise.resolve([] as string[]),
-  ]);
-  const ids = players.map((p) => p.player_id);
-  const [ngs, fp, miss, edits, posWeights] = await Promise.all([
-    weekOk && ids.length ? ngsByPlayer(season, week, ids) : Promise.resolve({} as Record<string, number>),
-    weekOk && ids.length ? fpByPlayer(season, week, ids) : Promise.resolve({} as Record<string, number>),
-    weekOk ? missByPlayer(season, week) : Promise.resolve({} as Record<string, number>),
-    weekOk ? editsByPlayer(season, week) : Promise.resolve({} as Record<string, number>),
-    weekOk ? sourceWeightsByPosition(season, week) : Promise.resolve({} as Awaited<ReturnType<typeof sourceWeightsByPosition>>),
-  ]);
+  const playersPromise = run ? slatePlayers(run.run_id, siteKey, sid, { season, week }) : Promise.resolve([]);
+  const dependents = playersPromise.then((ps) => {
+    const ids = ps.map((p) => p.player_id);
+    const empty: Record<string, number> = {};
+    return Promise.all([
+      weekOk && ids.length ? ngsByPlayer(season, week, ids) : Promise.resolve(empty),
+      weekOk && ids.length ? fpByPlayer(season, week, ids) : Promise.resolve(empty),
+      run ? slateCorrelations(run.run_id, slateCorrIds(ps)) : Promise.resolve([] as Awaited<ReturnType<typeof slateCorrelations>>),
+    ] as const);
+  });
+  const [players, [ngs, fp, pairs], simLineups, lookup, infos, [chips, salaryNames, miss, edits, posWeights]] =
+    await Promise.all([
+      playersPromise,
+      dependents,
+      run ? dfsLineups(run.run_id, siteKey, sid) : Promise.resolve([]),
+      run ? salaryLookup(siteKey, sid) : Promise.resolve({} as Awaited<ReturnType<typeof salaryLookup>>),
+      sid ? slateGameInfos(siteKey, sid) : Promise.resolve([] as string[]),
+      weekSide,
+    ]);
   const merged = players.map((p) => {
     const ngsVal = ngs[p.player_id] ?? null;
     const fpVal = fp[p.player_id] ?? null;
@@ -84,7 +110,6 @@ export default async function Page({
       point_delta: edits[p.player_id] ?? 0,
     };
   });
-  const pairs = run ? await slateCorrelations(run.run_id, slateCorrIds(players)) : [];
   const teams = Object.fromEntries(Object.entries(lookup).map(([k, v]) => [k, v.team]));
   const strip = infos.length ? filterGamesForSlate(chips, infos) : chips;
 
@@ -101,6 +126,7 @@ export default async function Page({
       simLineups={simLineups}
       teams={teams}
       positions={salaryPositions(lookup)}
+      salaryNames={salaryNames}
       fallbackFrom={players.length === 0 ? slate : null}
       buildInProgress={picked?.buildInProgress ?? false}
       strip={strip}

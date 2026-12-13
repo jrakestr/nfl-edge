@@ -17,7 +17,6 @@ import { price, signedPct } from "@/lib/edge";
 import type { FpWeek, SimWeek } from "@/lib/player-history";
 import { summarizeActuals, type PlayerActualWeek } from "@/lib/player-actuals";
 import type { CorrPair, FairProp, GameContext, Hist, MatchupRow, PlayerHeader, PlayerNewsItem, PlayerWeek, PropSnap } from "@/lib/types";
-import type { PeerOption } from "@/lib/queries/players";
 import { ordinal, rankTier, type DefenseVsPosition, type PlayerUsage } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 import { PlayerHomeCards } from "./PlayerHomeCards";
@@ -244,7 +243,7 @@ export function PropDetail({
   fptsHist = null,
   opponent = null,
   news = [],
-  peers = [],
+  compareEnabled = true,
   basePath = "/players",
 }: {
   player: PlayerHeader | null;
@@ -269,7 +268,7 @@ export function PropDetail({
   fptsHist?: Hist | null;
   opponent?: string | null;
   news?: PlayerNewsItem[];
-  peers?: PeerOption[];
+  compareEnabled?: boolean;
   basePath?: "/players" | "/props";
 }) {
   const found = player != null;
@@ -457,7 +456,7 @@ export function PropDetail({
           usage={usage}
           defense={defense}
           news={news}
-          peers={peers}
+          compareEnabled={compareEnabled}
         />
       ) : null}
 

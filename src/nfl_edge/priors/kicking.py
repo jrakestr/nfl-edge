@@ -64,18 +64,19 @@ def team_kickers(roster: pl.DataFrame, overrides: pl.DataFrame | None,
 
 def load_roster_kickers(season: int, week: int) -> pl.DataFrame:
     """Active K on each team's latest roster at or before the target week (published pre-game)."""
-    return read_sql(
+    df = read_sql(
         f"""
         with latest as (
           select team, max(week) as week from raw.rosters_weekly
           where season = {season} and week <= {week} group by team
         )
-        select r.team, r.gsis_id as player_id
+        select r.week, r.team, r.gsis_id as player_id
         from raw.rosters_weekly r join latest l on l.team = r.team and l.week = r.week
         where r.season = {season} and r.status = 'ACT' and r.position = 'K'
           and r.gsis_id is not null
         """
-    ).cast({"team": pl.Utf8, "player_id": pl.Utf8})
+    )
+    return common.keep_newest_roster_team(df).cast({"team": pl.Utf8, "player_id": pl.Utf8})
 
 
 def load_fg_made(season: int, week: int) -> dict[str, float]:

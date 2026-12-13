@@ -349,3 +349,41 @@ def test_api_season_mismatch_writes_nothing(monkeypatch):
             2026, 7, api_key="fake-key", transport=transport,
             known_stats=KNOWN, players=FP_PLAYERS,
         )
+
+
+def test_split_consensus_line_skips_only_ambiguous_prop():
+    import json
+
+    body = json.loads(json.dumps(API_BODY))
+    body["props"].append({
+        "market_id": 104,
+        "participant": {"id": "15501", "name": "Jared Goff", "player": {"team": "DET"}},
+        "over": {"consensus_line": 28.5, "consensus_odds": -110},
+        "under": {"consensus_line": 27.5, "consensus_odds": -110},
+    })
+    out = B.map_props(body, KNOWN, {"15501": "00-0033106"})
+    assert len(out["mapped"]) == 1
+    assert out["mapped"][0]["stat"] == "pass_yds"
+    assert any(u["reason"] == "split_line (28.5 != 27.5)" for u in out["unmatched"])
+
+
+def test_conflicting_duplicate_prop_excludes_only_conflicting_key():
+    import json
+
+    body = json.loads(json.dumps(API_BODY))
+    body["props"].append({
+        "market_id": 104,
+        "participant": {"id": "15501", "name": "Jared Goff", "player": {"team": "DET"}},
+        "over": {"consensus_line": 12.5, "consensus_odds": -110},
+        "under": {"consensus_line": 12.5, "consensus_odds": -110},
+    })
+    body["props"].append({
+        "market_id": 104,
+        "participant": {"id": "15501", "name": "Jared Goff", "player": {"team": "DET"}},
+        "over": {"consensus_line": 13.5, "consensus_odds": -110},
+        "under": {"consensus_line": 13.5, "consensus_odds": -110},
+    })
+    out = B.map_props(body, KNOWN, {"15501": "00-0033106"})
+    assert len(out["mapped"]) == 1
+    assert out["mapped"][0]["stat"] == "pass_yds"
+    assert any(u["reason"] == "duplicate (rec_yds)" for u in out["unmatched"])

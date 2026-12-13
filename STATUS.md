@@ -27,6 +27,32 @@ Elo and the total factor stay off. Elo made quarterback yards worse, and neither
 
 Baseline `nfl-edge backtest` for 2025, 18 weeks, 2,000 draws, channels off: spread MAE 2.26 (pass, bar 3), total MAE 2.72 (pass, bar 4), cover calibration monotone. Sim-vs-result margin MAE 10.15, closing line 9.72. Invariants: touchdown sums, quarterback yards, usage, points, and completion all passed. One mean-plays check failed, 2025 week 16 LV at HOU, mean 61.9 plays against 59.9 expected (gap 2.07, line is 2.0). That is the baseline sim, not a learned channel.
 
+## Week sync on GitHub (2026-12-10)
+
+What changed: `.github/workflows/week-sync.yml` runs `nfl-edge phase week-sync` at the Phoenix checkpoints (Saturday 20:30 final sim, Sunday and Monday and Thursday 75 minutes before each kickoff window, Tuesday 09:00 grade, Wednesday 15:00 and Friday 12:00 injury reports). The phase grades finished weeks, refreshes this week's inputs, and sims 20,000 draws only when the change check says so or the Saturday run sets `WEEK_SYNC_FORCE_SIM`. A BettingPros HTTP 429 skips the sim and still runs lines on the stored sim. Lineups are 150 per salary file. Daily 20:00 Refresh is unchanged.
+
+What was deferred: contest standings and NFLGameSim pastes still need a file drop. The Mac LaunchAgents are untouched.
+
+## Margin Elo walk-forward gate keeps `elo_k: 0` (2026-11-29)
+- Fixed live Elo double-counting in `src/nfl_edge/priors/elo.py` (`plan_week` uses stored `mean_spread` when `run_had_elo` is true, recorded via migration `0056_elo_audit_flag.sql`), added `NFL_EDGE_ELO_K` rollback override, and added idempotent `nfl-edge elo-backfill --season YYYY [--k K]`.
+- Verified end-to-end Elo → DK projection pass-through on synthetic priors in `tests/test_elo.py` (all invariants green).
+- Walk-forward MAE gate across 2025 (n=272 latest backtest runs) and 2026 Weeks 1–11 (n=151 predated runs):
+  - **2025**: `k=0.0` `10.1424` vs `k=0.02` `10.0873` (`-0.0551`, under `MAE_BAR=0.15`), `k=0.05` `10.1463`, `k=0.1` `10.3878`, `k=0.2` `10.9639`.
+  - **2026**: `k=0.0` `9.8922` vs `k=0.02` `9.9023` (`+0.0101`), `k=0.05` `9.9650`, `k=0.1` `10.1628`, `k=0.2` `10.7670`.
+- Decision: `elo_k: 0` stays unchanged in `config/sim.yaml`. A later `elo-backfill --k 0` zeroed the stored 2026 ratings; those rows were restored from the ledger (see the 2026-12-13 section). Do not run that backfill again.
+
+## External usage blend promoted ON (`external_usage_blend: true`, 2026-11-10)
+- Tested `priors/external_usage.py` out-of-sample across Weeks 5–8 (57 games, 1,333 skill player-games, 5,000 game-level bootstrap resamples) using strictly pre-kickoff FantasyPros snapshots and NFLGameSim player projections, plus 5,000-draw simulations of every game (0 invariant failures).
+- Two fixes made before turning it on: (1) `load_history` and `load_external_week` now enforce strictly pre-kickoff timestamps (`fetched_at < kickoff`) from `raw.fantasypros_snapshots` and `raw.external_players` so post-game backfills (like Weeks 1–4) never leak; (2) QB carry shares stay anchored at our model's calibrated rate while non-QB carry shares blend inside the remaining team carry budget (blending QB carries had slightly hurt QB DK MAE `+0.066`; anchoring QB carries keeps QB flat `+0.002` while improving every skill group).
+- Out-of-sample simulator MAE results (Weeks 5–8, paired difference vs standalone priors, 95% game-bootstrap CI — every channel beats noise):
+  - **All skill DK points** (`n=1,333`): `4.746 → 4.584` (`-0.162`, 95% CI `[-0.218, -0.110]`)
+  - **WR DK points** (`n=515`): `4.923 → 4.662` (`-0.260`, `[-0.349, -0.174]`)
+  - **TE DK points** (`n=358`): `3.823 → 3.688` (`-0.135`, `[-0.224, -0.044]`)
+  - **RB DK points** (`n=332`): `4.703 → 4.599` (`-0.104`, `[-0.206, -0.002]`)
+  - **RB carries** (`n=332`): `3.581 → 3.390` (`-0.191`, `[-0.322, -0.066]`) · **RB rush yds**: `19.70 → 19.09` (`-0.61`, `[-1.13, -0.16]`)
+  - **Targets** (`n=1,205`): `1.775 → 1.664` (`-0.111`, `[-0.145, -0.080]`) · **Receptions**: `1.350 → 1.286` (`-0.064`, `[-0.085, -0.044]`) · **Rec yds**: `17.27 → 16.65` (`-0.62`, `[-0.83, -0.43]`)
+- Week 10 live weights learned from pre-kickoff history: 50% our model / 50% external (`~56%` FantasyPros, `~44%` NFLGameSim when present, `100%` FantasyPros when NFLGameSim players aren't pasted yet).
+
 ## Defender–offense correlation (2026-11-01)
 - Every sim now splits each team's sacks, interceptions and fumble recoveries (from the opponent's draws) across its DL/LB/DB, using as-of shares from `raw.defender_weeks` (migration 0053). The split runs on its own rng stream, so offense, DST and kicker draws are unchanged. Defender rows go to `proj_players` and the parquet. Correlations are stored only for each team's top 6 defenders (`players.defender_corr_top`) against non-defenders, which took week 8 from about 7k to about 12k rows per run.
 - Defenders are excluded from props, `players_complete`, player proj-vs-actual, research context, rebuild counts, the Players list and the edge-board drawer. The DFS pool needs a DK salary, so defenders never enter it. Pills show DL/LB/DB on the DST color, and the correlation strip now takes position from the sim row.

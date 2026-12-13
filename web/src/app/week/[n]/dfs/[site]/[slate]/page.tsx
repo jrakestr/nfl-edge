@@ -5,8 +5,8 @@ import { SlateSelector } from "@/components/shell/SlateSelector";
 import { CURRENT_SEASON } from "@/lib/config";
 import {
   dfsExposure,
-  dfsLineups,
-  dfsSettings,
+  dfsLineupsWithSettings,
+  dkPlayerNames,
   salaryLookup,
   slateActuals,
   salaryPositions,
@@ -62,20 +62,33 @@ export default async function Page({
   }
   const slate = resolved.slate;
   const sid = weekOk ? slateId(season, week, slate) : "";
+  const salaryNamesPromise = weekOk ? dkPlayerNames(siteKey, season, week) : Promise.resolve([] as string[]);
+  const noActuals: Awaited<ReturnType<typeof slateActuals>> = { byDkId: {}, updatedAt: null, stale: false };
+  const lookupPromise = weekOk ? salaryLookup(siteKey, sid) : Promise.resolve({});
+  const actualsPromise = weekOk ? slateActuals(season, week, siteKey, sid) : Promise.resolve(noActuals);
   const picked = weekOk ? await lineupRunForWeek(season, week, siteKey, sid, pinned) : null;
   const run = picked?.run ?? null;
 
-  const [lineups, exposure, lookup, correlations, stale, settings, actuals] = run
-    ? await Promise.all([
-        dfsLineups(run.run_id, siteKey, sid),
-        dfsExposure(run.run_id, siteKey, sid),
-        salaryLookup(siteKey, sid),
-        stackCorrelations(run.run_id, siteKey, sid),
-        staleDkIds(season, week, run.created_at),
-        dfsSettings(run.run_id, siteKey, sid),
-        slateActuals(season, week, siteKey, sid),
-      ])
-    : [[], [], {}, [], new Set<string>(), null, { byDkId: {}, updatedAt: null, stale: false }];
+  const [salaryNames, lookupAll, actualsAll, runData] = await Promise.all([
+    salaryNamesPromise,
+    lookupPromise,
+    actualsPromise,
+    run
+      ? Promise.all([
+          dfsLineupsWithSettings(run.run_id, siteKey, sid),
+          dfsExposure(run.run_id, siteKey, sid),
+          stackCorrelations(run.run_id, siteKey, sid),
+          staleDkIds(season, week, run.created_at),
+        ])
+      : null,
+  ]);
+  const lookup: Awaited<ReturnType<typeof salaryLookup>> = run ? lookupAll : {};
+  const actuals = run ? actualsAll : noActuals;
+  const lineups = runData?.[0].lineups ?? [];
+  const settings = runData?.[0].settings ?? null;
+  const exposure = runData?.[1] ?? [];
+  const correlations = runData?.[2] ?? [];
+  const stale = runData?.[3] ?? new Set<string>();
   const teams = Object.fromEntries(Object.entries(lookup).map(([k, v]) => [k, v.team]));
 
   return (
@@ -98,6 +111,7 @@ export default async function Page({
       slates={available}
       fallbackFrom={run && Object.keys(lookup).length === 0 ? slate : null}
       settings={settings}
+      salaryNames={salaryNames}
     />
   );
 }

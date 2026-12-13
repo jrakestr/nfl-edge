@@ -28,5 +28,7 @@ export async function promoteClaim(claimId: number): Promise<{ ok: true } | { ok
       note = excluded.note,
       updated_at = now()`;
   revalidatePath(`/week/${c.week}/claims`);
+  revalidatePath("/week/[n]/players/[site]/[slate]", "page");
+  revalidatePath("/week/[n]/optimize/[site]/[slate]", "page");
   return { ok: true };
 }

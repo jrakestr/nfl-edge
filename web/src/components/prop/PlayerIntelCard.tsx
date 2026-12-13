@@ -55,21 +55,42 @@ function peerLabel(p: PeerOption): string {
 }
 
 function ComparePicker({
-  peers,
+  playerId,
+  season,
+  week,
   value,
   disabled,
   onPick,
 }: {
-  peers: PeerOption[];
+  playerId: string;
+  season: number;
+  week: number;
   value: string;
   disabled: boolean;
   onPick: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [peers, setPeers] = useState<PeerOption[] | null>(null);
+  const [peersError, setPeersError] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const selected = peers.find((p) => p.player_id === value) ?? null;
+  const requested = useRef(false);
+
+  function loadPeers() {
+    if (requested.current) return;
+    requested.current = true;
+    const qs = new URLSearchParams({ player_id: playerId, season: String(season), week: String(week) });
+    fetch(`/api/player-peers?${qs.toString()}`)
+      .then((res) => (res.ok ? (res.json() as Promise<{ peers: PeerOption[] }>) : Promise.reject(res.status)))
+      .then((json) => setPeers(json.peers))
+      .catch(() => {
+        requested.current = false;
+        setPeersError(true);
+      });
+  }
+  const selected = peers?.find((p) => p.player_id === value) ?? null;
   const shown = useMemo(() => {
+    if (!peers) return [];
     const needle = query.trim().toLowerCase();
     if (!needle) return peers;
     return peers.filter((p) =>
@@ -97,7 +118,11 @@ function ComparePicker({
         aria-haspopup="listbox"
         aria-label="Compare start/sit vs player"
         className="w-full justify-start"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setPeersError(false);
+          loadPeers();
+          setOpen((v) => !v);
+        }}
       >
         <span className="truncate">{selected ? peerLabel(selected) : "Compare vs…"}</span>
       </Button>
@@ -142,7 +167,11 @@ function ComparePicker({
                 </button>
               </li>
             ))}
-            {shown.length === 0 ? (
+            {peersError ? (
+              <li className="px-2 py-2 t-caption text-edge-neg">Could not load players. Close and reopen to retry.</li>
+            ) : peers === null ? (
+              <li className="px-2 py-2 t-caption text-muted-foreground">Loading players…</li>
+            ) : shown.length === 0 ? (
               <li className="px-2 py-2 t-caption text-muted-foreground">No players</li>
             ) : null}
           </ul>
@@ -179,7 +208,7 @@ export function PlayerIntelCard({
   usage,
   defense,
   news,
-  peers = [],
+  compareEnabled = true,
 }: {
   playerId: string;
   position: string | null;
@@ -190,7 +219,8 @@ export function PlayerIntelCard({
   usage: PlayerUsage | null;
   defense: DefenseVsPosition | null;
   news: PlayerNewsItem[];
-  peers?: PeerOption[];
+  /** False when the week has no sim run, so there is nobody to compare against. */
+  compareEnabled?: boolean;
 }) {
   const holistic = useMemo(
     () =>
@@ -334,9 +364,11 @@ export function PlayerIntelCard({
             <Sparkles className="size-4" aria-hidden />
             {loading && compareId === "none" ? "Synthesizing…" : "AI Holistic Brief"}
           </Button>
-          {peers.length > 0 ? (
+          {compareEnabled ? (
             <ComparePicker
-              peers={peers}
+              playerId={playerId}
+              season={season}
+              week={week}
               value={compareId}
               disabled={loading}
               onPick={(v) => {

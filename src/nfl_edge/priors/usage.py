@@ -80,7 +80,7 @@ def load_roster(season: int, week: int) -> pl.DataFrame:
     A non-ACT roster row (EXE, RES, ...) still enters when a `raw.player_overrides` row for this
     week says `active`: the override is the activation the roster feed has not published yet.
     """
-    return read_sql(
+    df = read_sql(
         f"""
         with latest as (
           select team, max(week) as week from raw.rosters_weekly
@@ -89,13 +89,14 @@ def load_roster(season: int, week: int) -> pl.DataFrame:
           select player_id from raw.player_overrides
           where season = {season} and week = {week} and lower(status) = 'active'
         )
-        select r.team, r.gsis_id as player_id, r.position, r.full_name
+        select r.week, r.team, r.gsis_id as player_id, r.position, r.full_name
         from raw.rosters_weekly r join latest l on l.team = r.team and l.week = r.week
         where r.season = {season}
           and (r.status = 'ACT' or r.gsis_id in (select player_id from forced))
           and r.position in ('QB','RB','WR','TE','FB','HB')
         """
-    ).with_columns(pl.col("position").replace(POS_MAP))
+    )
+    return common.keep_newest_roster_team(df).with_columns(pl.col("position").replace(POS_MAP))
 
 
 def build(pw: pl.DataFrame, roster: pl.DataFrame, season: int, week: int, c: dict,

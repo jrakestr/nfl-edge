@@ -41,6 +41,7 @@ export function toOptPlayer(p: WeekPlayer, source: PointSource = "dk"): OptPlaye
     homeAway: p.home_away ?? null,
     marketTotal: p.market_total ?? null,
     marketSpread: p.market_spread ?? null,
+    marketLineIsFair: p.market_line_is_fair ?? false,
     kickoffWindow: p.kickoff_window ?? null,
     elevated: p.elevated ?? false,
     elevatedReason: p.elevated_reason ?? null,

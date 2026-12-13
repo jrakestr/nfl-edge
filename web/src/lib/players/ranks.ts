@@ -1,4 +1,6 @@
 import { normalizePosition } from "@/components/ui/PositionPill";
+import { computeRowHolisticScore } from "@/lib/holistic-score";
+import type { WeekPlayer } from "@/lib/types";
 
 /** Rank 1 = highest non-null metric among rows sharing a real position. */
 export function positionRanks<T>(
@@ -54,3 +56,36 @@ export function positionPercentiles<T>(
   return out;
 }
 
+
+export type PlayerRank = {
+  proj: number | null;
+  projPct: number | null;
+  valPct: number | null;
+  floorPct: number | null;
+  ceilPct: number | null;
+  holistic: ReturnType<typeof computeRowHolisticScore>;
+};
+
+/** Position rank, percentiles and holistic score per player, keyed by DK id (else gsis id). */
+export function playerRanks(players: WeekPlayer[]): Record<string, PlayerRank> {
+  const proj = positionRanks(players, (p) => p.position, (p) => p.fpts_dk_mean);
+  const projPct = positionPercentiles(players, (p) => p.position, (p) => p.fpts_dk_mean);
+  const valPct = positionPercentiles(players, (p) => p.position, (p) => p.value);
+  const floorPct = positionPercentiles(players, (p) => p.position, (p) => p.floor);
+  const ceilPct = positionPercentiles(players, (p) => p.position, (p) => p.ceiling);
+  const out: Record<string, PlayerRank> = {};
+  players.forEach((p, i) => {
+    const pcts = {
+      projPct: projPct[i] ?? null,
+      valPct: valPct[i] ?? null,
+      floorPct: floorPct[i] ?? null,
+      ceilPct: ceilPct[i] ?? null,
+    };
+    out[p.player_dk_id ?? p.player_id] = {
+      proj: proj[i] ?? null,
+      ...pcts,
+      holistic: computeRowHolisticScore(p, pcts),
+    };
+  });
+  return out;
+}

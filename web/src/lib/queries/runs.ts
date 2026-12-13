@@ -1,3 +1,5 @@
+import { cache } from "react";
+import { cached, LINE_TTL } from "@/lib/cache";
 import { DEFAULT_WEEK } from "@/lib/config";
 import { sql } from "@/lib/db";
 import { RunRowSchema, WeekRunsSchema, type RunRow, type WeekRuns } from "@/lib/types";
@@ -52,18 +54,27 @@ export function resolveDisplayWeek(
   return current ?? newest ?? fallback;
 }
 
-export async function displayWeek(season: number): Promise<number> {
+async function displayWeekQuery(season: number): Promise<number> {
   const [current, newest] = await Promise.all([currentWeek(season), newestWeek(season)]);
   return resolveDisplayWeek(current, newest);
 }
 
+export const displayWeek = cache(async (season: number): Promise<number> => {
+  return (
+    (await cached(["displayWeek", season], () => displayWeekQuery(season), {
+      tags: [`season:${season}`],
+      revalidate: LINE_TTL,
+    })) ?? displayWeekQuery(season)
+  );
+});
+
 /** Scheduled games for the week — the full-slate size a sim must match. */
-export async function slateGameCount(season: number, week: number): Promise<number> {
+export const slateGameCount = cache(async (season: number, week: number): Promise<number> => {
   const rows = await sql()`
     select count(*)::int as n from raw.schedules
     where season = ${season} and week = ${week} and game_type = 'REG'`;
   return rows[0]?.n ?? 0;
-}
+});
 
 /** Runs for a week plus lineup counts for one site+slate. */
 export async function runsForWeekWithLineups(
@@ -114,7 +125,7 @@ export async function lineupRunForWeek(
 }
 
 /** Runs for a week, newest first (feeds the RunBadge's run picker). */
-export async function runsForWeek(season: number, week: number): Promise<RunWithCount[]> {
+export const runsForWeek = cache(async (season: number, week: number): Promise<RunWithCount[]> => {
   const rows = await sql()`
     select r.run_id, r.season, r.week, r.created_at, r.draws_per_game, r.git_sha,
            (select count(*)::int from model.proj_games p where p.run_id = r.run_id) as n_games,
@@ -137,7 +148,7 @@ export async function runsForWeek(season: number, week: number): Promise<RunWith
       draws_pruned: Boolean(r.draws_pruned),
     };
   });
-}
+});
 
 /**
  * Newest run whose proj_games count equals the week's schedule. A pinned id wins when

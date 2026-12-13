@@ -33,3 +33,10 @@ export const NAV = [
 
 /** REG weeks offered by the shell week switcher on week-scoped pages. */
 export const REG_WEEKS = 18;
+
+/** Feature flag for Optimizer v2 strategic controls; set NEXT_PUBLIC_OPTIMIZER_V2=0 to revert without redeploy. */
+export function isOptimizerV2Enabled(): boolean {
+  return process.env.NEXT_PUBLIC_OPTIMIZER_V2 !== "0";
+}
+
+export const OPTIMIZER_V2_ENABLED = isOptimizerV2Enabled();

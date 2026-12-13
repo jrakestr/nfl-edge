@@ -746,7 +746,7 @@ def missing_finals_cmd(
 @app.command()
 def phase(
     name: str = typer.Argument(
-        ..., help="ingest | salaries | sim | lines | props | dfs | grade | refresh"),
+        ..., help="ingest | salaries | sim | lines | props | dfs | grade | refresh | week-sync"),
     week: int = typer.Option(None, help="Default: the week being played, else the next one"),
     season: int = typer.Option(2026),
     slate: str = typer.Option(None, help="DFS: the salary file's slate key"),
@@ -1214,8 +1214,11 @@ def benchmark_nflgamesim(
 
     if file is None and not refresh_actuals:
         raise typer.BadParameter("--file is required unless --refresh-actuals")
-    is_page = file is not None and ngs.WEEK_HEADER_RE.search(Path(file).read_text()) is not None
-    if week is None and not is_page:
+    text = Path(file).read_text() if file is not None else ""
+    is_page = file is not None and ngs.WEEK_HEADER_RE.search(text) is not None
+    is_table = file is not None and not is_page and ngs.is_table_paste(text)
+    has_weeks = is_page or (is_table and ngs.table_has_week_headers(text))
+    if week is None and not has_weeks:
         raise typer.BadParameter("--week is required unless --file is a multi-week page paste")
     try:
         if is_page:
@@ -1234,6 +1237,12 @@ def benchmark_nflgamesim(
                     )
                 for m in r["mismatches"]:
                     typer.echo(f"  differs: {m}")
+        elif is_table:
+            for r in ngs.run_table(season, Path(file), week):
+                typer.echo(
+                    f"nflgamesim {r['season']} wk{r['week']}: "
+                    f"{r['written']} written / {r['rows']} rows, {r['final']} final -> {r['csv']}"
+                )
         elif file is not None:
             r = ngs.run(season, week, Path(file))
             typer.echo(
@@ -1521,6 +1530,16 @@ def grade(
             typer.echo(str(df))
     report_path = cal.results_report(season)
     typer.echo(f"\n{report_path}")
+    gg = report.game_grades or {}
+    if gg:
+        drift = gg.get("drift") or {}
+        typer.echo(
+            f"game_grades: {gg.get('games_written', 0)} wk{week} rows "
+            f"({gg.get('games_total', 0)} season total), "
+            f"{gg.get('audit_rows', 0)} audit slices · {drift.get('message', '')}"
+        )
+        if gg.get("report_path"):
+            typer.echo(f"edge_audit: {gg['report_path']}")
     dfs = report.dfs or {}
     if dfs.get("skipped"):
         typer.echo(f"dfs: skipped ({dfs.get('reason')})")
@@ -1635,6 +1654,40 @@ def player_bias(
     if not rep["candidates"]:
         typer.echo("no cell passes the gate; no prior change is eligible")
     typer.echo(path)
+
+
+@app.command("edge-audit")
+def edge_audit(
+    season: int = typer.Option(2026),
+    week: int = typer.Option(None, help="Refresh one completed week in model.game_grades"),
+    backfill: bool = typer.Option(False, "--backfill", help="Backfill all graded pre-kickoff weeks"),
+):
+    """Persist per-game divergence grades, 95% CI edge/fade audit, walk-forward check, and drift status."""
+    from .results import game_grades as GG
+
+    if backfill:
+        out = GG.backfill_season(season)
+    elif week is not None:
+        out = GG.refresh_week(season, week)
+    else:
+        out = GG._sync_audit_and_report(season, 0)
+    drift = out["drift"]
+    wf = out["walk_forward"]
+    typer.echo(
+        f"edge-audit {season}: wrote {out['games_written']} game_grades "
+        f"({out['games_total']} total), {out['audit_rows']} audit slices"
+    )
+    typer.echo(f"  drift: {drift['message']}")
+    if wf.get("brier_raw") is not None:
+        typer.echo(
+            f"  walk-forward ({wf['weeks_tested']} wks): "
+            f"Brier {wf['brier_raw']:.4f} -> {wf['brier_cal']:.4f}, "
+            f"3%+ ROI {wf['roi_raw_3pct']:+.3f} -> {wf['roi_cal_3pct']:+.3f} "
+            f"(passed={wf['passed']}: {wf['reason']})"
+        )
+    else:
+        typer.echo(f"  walk-forward: skipped ({wf.get('reason')})")
+    typer.echo(out["report_path"])
 
 
 @app.command("grade-jev")
@@ -1786,6 +1839,23 @@ def research_chalk(
         typer.echo(f"    {x['name']} ({x['position']} ${x['salary']}): field {x['own_actual'] * 100:.0f}% "
                    f"(proj {x['own_proj'] * 100:.0f}%), {x['pts_per_k']:.2f} pts/$k {'BUST' if x['bust'] else 'paid'}")
 
+
+
+@app.command("elo-backfill")
+def elo_backfill_cmd(
+    season: int = typer.Option(2026, help="Season to backfill idempotently"),
+    k: float = typer.Option(None, "--k", help="Override elo_k (0 resets stored ratings to 0.0)"),
+):
+    """Idempotently walk finished games of `season` and upsert model.elo_updates + model.team_elo."""
+    from .priors import elo as elo_mod
+
+    res = elo_mod.backfill_season(season, k=k)
+    typer.echo(
+        f"elo-backfill {res['season']} (k={res['k']:g}): {res['updates']} updates, "
+        f"{res['ratings']} ratings across {res['games']} finished games"
+    )
+    for skip in res["skipped"]:
+        typer.echo(f"  skipped {skip['game_id']}: {skip['reason']}")
 
 
 if __name__ == "__main__":

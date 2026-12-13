@@ -443,6 +443,7 @@ export const WeekPlayerSchema = z.object({
   home_away: z.enum(["home", "away"]).nullable().optional(),
   market_total: numOrNull.optional(),
   market_spread: numOrNull.optional(),
+  market_line_is_fair: z.boolean().optional(),
   /** Positional defensive DK points allowed minus league positional average (positive = easier matchup). */
   opp_plus_minus: numOrNull.optional(),
   kickoff_window: z.enum(["early", "afternoon", "primetime"]).nullable().optional(),

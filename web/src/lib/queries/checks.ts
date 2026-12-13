@@ -1,3 +1,4 @@
+import { cached, RUN_TTL, runTag } from "@/lib/cache";
 import { sql } from "@/lib/db";
 import { GameChecksSchema, type CheckStatusValue, type FailedCheck, type GameChecks } from "@/lib/types";
 
@@ -57,6 +58,15 @@ export function statusFor(rows: RawCheck[]): {
 
 /** Per-game check status for a run, keyed by game_id. Games with no check rows are `ok`. */
 export async function checksForRun(runId: string): Promise<Map<string, GameChecks>> {
+  const hit = await cached(["checksForRun:v2", runId], () => checksList(runId), {
+    tags: [runTag(runId)],
+    revalidate: RUN_TTL,
+  });
+  const list = hit == null ? [] : Array.isArray(hit) ? hit : ((await checksList(runId)) ?? []);
+  return new Map(list.map((c) => [c.game_id, c]));
+}
+
+async function checksList(runId: string): Promise<GameChecks[] | null> {
   const rows = (await sql()`
     select game_id, check_name, severity, passed,
            value::float8 as value, threshold::float8 as threshold, team
@@ -69,11 +79,10 @@ export async function checksForRun(runId: string): Promise<Map<string, GameCheck
     list.push(r);
     byGame.set(r.game_id, list);
   }
-  const out = new Map<string, GameChecks>();
+  const out: GameChecks[] = [];
   for (const [game_id, list] of byGame) {
     const { status, failed, failedRows } = statusFor(list);
-    out.set(
-      game_id,
+    out.push(
       GameChecksSchema.parse({
         game_id,
         status,
@@ -84,7 +93,7 @@ export async function checksForRun(runId: string): Promise<Map<string, GameCheck
       }),
     );
   }
-  return out;
+  return out.length ? out : null;
 }
 
 /** Run-level roll-up for the RunBadge / header dot. */

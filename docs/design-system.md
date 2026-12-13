@@ -157,7 +157,7 @@ Sidebar (216px expanded / 64px collapsed **solid** `--card` rail; Edge board, Ga
 Each glass surface keeps a `--glass-border` (or `--border`) edge. The Edge ledger header is **not** on this list — it is solid `--card` with a `--border` underline. Cards, sidebar, DataTable, and the optimizer settings panel are solid `--card`. Forbidden to add blur to cards or stacked panels.
 
 ### Game strip
-Horizontally scrollable kickoff-grouped chips on the Edge board (below WeekHeader), Games, Players, Optimize, and Props — not Lineups, Grading, or Claims. Solid, in-flow, not sticky and not glass. Each chip is away logo, `@`, home logo, and kickoff (or `{away}–{home} Final`). Selected chips invert (`bg-foreground text-background`). Window headers toggle that group. **Clear games** sits next to the strip; Players pick-bar **Clear picks** is a different control. URL is `games=` comma-separated full `game_id`s.
+Horizontally scrollable kickoff-grouped chips on the Edge board (below WeekHeader), Games, Players, Optimize, and Props — not Lineups, Grading, or Claims. Solid, in-flow, not sticky and not glass. Each chip is away logo, `@`, home logo, and kickoff, `{away}–{home} Live`, or `{away}–{home} Final`. Selected chips invert (`bg-foreground text-background`). Window headers toggle that group. **Clear games** sits next to the strip; Players pick-bar **Clear picks** is a different control. URL is `games=` comma-separated full `game_id`s.
 
 ### Edge board (`/week/[n]`)
 - Week summary sentence card with Plain English / Table toggle. Plain English also has Full / Compact (`?density=compact`; omitted when Full).

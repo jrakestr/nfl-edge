@@ -122,10 +122,9 @@ async function buildPlayerIntelSummary(
   playerId: string,
   gameIdHint?: string | null,
 ): Promise<PlayerIntelSummary | null> {
-  const header = await playerById(playerId);
-  if (!header) return null;
-
-  const projRows = await sql()`
+  const [header, projRows, fpMap] = await Promise.all([
+    playerById(playerId),
+    sql()`
     select pp.game_id, pp.team, pp.position,
            pp.fpts_dk_mean::float8 as mean,
            pp.fpts_dk_sd::float8 as sd,
@@ -146,7 +145,10 @@ async function buildPlayerIntelSummary(
       limit 1
     ) dk on true
     where pp.run_id = ${runId}::uuid and pp.player_id = ${playerId}
-    limit 1`;
+    limit 1`,
+    fpByPlayer(season, week, [playerId]),
+  ]);
+  if (!header) return null;
 
   const pr = projRows[0] as Record<string, unknown> | undefined;
   const gameCtx =
@@ -173,7 +175,7 @@ async function buildPlayerIntelSummary(
   });
 
   const simRaw = pr?.mean != null ? Number(pr.mean) : null;
-  const fp = (await fpByPlayer(season, week, [playerId]))[playerId] ?? null;
+  const fp = fpMap[playerId] ?? null;
   const mean = simRaw != null ? round1(simRaw) : round1(usage?.season?.dk_pg ?? null);
   const adjusted = round1(adjustedPoints(simRaw, fp));
   const floorP10 = pr?.p10 != null ? round1(Number(pr.p10)) : null;
@@ -311,13 +313,16 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "No simulation run available for this week" }, { status: 200 });
   }
 
-  const summaryA = await buildPlayerIntelSummary(run.run_id, season, week, playerId, gameId);
+  const comparing = Boolean(compareId) && compareId !== playerId;
+  const [summaryA, summaryB] = await Promise.all([
+    buildPlayerIntelSummary(run.run_id, season, week, playerId, gameId),
+    comparing ? buildPlayerIntelSummary(run.run_id, season, week, compareId, null) : Promise.resolve(null),
+  ]);
   if (!summaryA) {
     return NextResponse.json({ error: "Player not found" }, { status: 404 });
   }
 
-  if (compareId && compareId !== playerId) {
-    const summaryB = await buildPlayerIntelSummary(run.run_id, season, week, compareId, null);
+  if (comparing) {
     if (!summaryB) {
       return NextResponse.json({ error: "Comparison player not found" }, { status: 404 });
     }

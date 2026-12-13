@@ -1,8 +1,27 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { applyGamesToParams, parseGames, serializeGames } from "@/lib/games-param";
+
+const URL_EVENT = "nfl-edge-url";
+
+function subscribeUrl(cb: () => void) {
+  window.addEventListener("popstate", cb);
+  window.addEventListener(URL_EVENT, cb);
+  return () => {
+    window.removeEventListener("popstate", cb);
+    window.removeEventListener(URL_EVENT, cb);
+  };
+}
+
+function searchSnapshot() {
+  return window.location.search;
+}
+
+function searchServerSnapshot() {
+  return "";
+}
 
 type GamesSelection = {
   selected: string[];
@@ -17,16 +36,15 @@ function writeGamesToHistory(ids: readonly string[]) {
   const qs = p.toString();
   const next = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
   window.history.replaceState(window.history.state, "", next);
+  window.dispatchEvent(new Event(URL_EVENT));
 }
 
 export function GamesSelectionProvider({ children }: { children: ReactNode }) {
-  const sp = useSearchParams();
-  const [selected, setLocal] = useState(() => parseGames(sp.get("games")));
+  const search = useSyncExternalStore(subscribeUrl, searchSnapshot, searchServerSnapshot);
+  const selected = useMemo(() => parseGames(new URLSearchParams(search).get("games")), [search]);
 
   const setSelected = useCallback((ids: readonly string[]) => {
-    const next = parseGames(serializeGames(ids));
-    setLocal(next);
-    writeGamesToHistory(next);
+    writeGamesToHistory(parseGames(serializeGames(ids)));
   }, []);
 
   const value = useMemo(() => ({ selected, setSelected }), [selected, setSelected]);

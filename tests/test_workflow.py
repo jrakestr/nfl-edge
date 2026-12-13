@@ -261,6 +261,100 @@ def test_refresh_loads_every_fetched_slate_then_merges_status(slates):
     ]
 
 
+class SyncRunner(FakeRunner):
+    def __init__(self, change: str = "no re-sim needed", ungraded: str = "",
+                 fail: tuple[tuple[str, ...], ...] = (), fail_text: str = ""):
+        super().__init__(fail=fail)
+        self.change = change
+        self.ungraded = ungraded
+        self.fail_text = fail_text
+
+    def __call__(self, args: list[str]) -> str:
+        self.calls.append(list(args))
+        for prefix in self.fail:
+            if tuple(args[: len(prefix)]) == prefix:
+                raise W.StepFailed(args, self.fail_text or f"{' '.join(prefix)} failed: boom")
+        if args[0] == "change-check":
+            return f"change-check 2026 week 7: {self.change}; 0 changes, 0 line moves"
+        if args[0] == "ungraded-completed":
+            return self.ungraded
+        return self.out
+
+
+def test_week_sync_prices_the_board_without_a_sim_when_nothing_changed(slates, sim_db):
+    run = SyncRunner()
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert ["ingest", "fantasypros-points", "--season", "2026", "--start", "1", "--end", "6"] in run.calls
+    assert ["bettingpros", "--api", "--season", "2026", "--week", "7"] in run.calls
+    assert not any(c[0] == "sim" for c in run.calls)
+    assert run.calls[-2][0] == "lines"
+    assert run.calls[-1] == ["props", "--season", "2026", "--week", "7"]
+    assert sim_db["dropped"] == []
+
+
+def test_week_sync_sims_when_the_check_says_so(slates, sim_db):
+    run = SyncRunner(change="re-sim suggested")
+    rec = FakeRecorder()
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=rec)
+    assert ["sim", "--season", "2026", "--week", "7", "--draws", "20000", "--note", "week-sync"] in run.calls
+    assert ["storage", "push-draws", "--season", "2026", "--week", "7"] in run.calls
+    assert ["dfs", "--season", "2026", "--week", "7", "--site", "dk", "--slate", "main",
+            "--lineups", "150"] in run.calls
+    assert rec.rows[0]["run_id"] == "rid"
+
+
+def test_week_sync_saturday_forces_a_sim(slates, sim_db, monkeypatch):
+    monkeypatch.setenv("WEEK_SYNC_FORCE_SIM", "1")
+    run = SyncRunner()
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert ["sim", "--season", "2026", "--week", "7", "--draws", "20000", "--note", "sat-final"] in run.calls
+
+
+def test_week_sync_saturday_sims_when_news_points_and_the_check_fail(slates, sim_db, monkeypatch):
+    monkeypatch.setenv("WEEK_SYNC_FORCE_SIM", "1")
+    run = SyncRunner(fail=(
+        ("ingest", "fantasypros-points"),
+        ("ingest", "fantasypros-news"),
+        ("change-check",),
+    ))
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert ["sim", "--season", "2026", "--week", "7", "--draws", "20000", "--note", "sat-final"] in run.calls
+
+
+def test_week_sync_saturday_skips_sim_when_injury_status_fails(slates, sim_db, monkeypatch):
+    monkeypatch.setenv("WEEK_SYNC_FORCE_SIM", "1")
+    run = SyncRunner(fail=(("ingest", "fantasypros-status"),))
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert not any(c[0] == "sim" for c in run.calls)
+
+
+def test_week_sync_applies_an_override_file(slates, sim_db, tmp_path):
+    folder = tmp_path / "overrides"
+    folder.mkdir()
+    path = folder / "2026_wk07.csv"
+    path.write_text("gsis_id,status\n")
+    run = SyncRunner()
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert ["overrides", "--season", "2026", "--week", "7", "--file", str(path)] in run.calls
+
+
+def test_week_sync_stops_before_the_sim_when_prop_lines_are_limited(slates, sim_db):
+    run = SyncRunner(change="re-sim suggested", fail=(("bettingpros", "--api"),),
+                     fail_text="BettingPros /props returned HTTP 429 Limit Exceeded; nothing written")
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert not any(c[0] == "sim" for c in run.calls)
+    assert run.calls[-1][0] == "lines"
+    assert not any(c[0] == "props" for c in run.calls)
+
+
+def test_week_sync_grades_a_finished_week_and_skips_a_sim_of_it(slates):
+    run = SyncRunner(ungraded="6\n")
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert ["grade", "--season", "2026", "--week", "6"] in run.calls
+    assert ["player-bias", "--season", "2026"] in run.calls
+    assert not any(c[:4] == ["sim", "--season", "2026", "--week", "6"] for c in run.calls)
+
+
 def test_refresh_lines_each_stale_week_and_grades_finished_ones():
     class Weeks(FakeRunner):
         def __call__(self, args):

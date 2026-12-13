@@ -1,6 +1,8 @@
 import { sortBoardRows } from "@/lib/board-sort";
+import { cached, LINE_TTL, runTag, weekTag } from "@/lib/cache";
 import { sql } from "@/lib/db";
 import { hasStarted } from "@/lib/kickoff";
+import { withEspnScore, type EspnScore } from "@/lib/live-score";
 import { lineSourceLabel } from "@/lib/line-source";
 import { resolveBoardEdges, type LineGrid, type PersistedEdge } from "@/lib/line-grid";
 import { BoardRowSchema, type BoardRow, type GradedMarket } from "@/lib/types";
@@ -43,11 +45,24 @@ const EMPTY_EDGES: BoardRow["edges"] = {
  * Model fields stay null — the web app never computes a projection.
  */
 export async function scheduleRows(season: number, week: number): Promise<BoardRow[]> {
+  const rows =
+    (await cached(["scheduleRows", season, week], () => scheduleRowsQuery(season, week), {
+      tags: [weekTag(season, week)],
+      revalidate: LINE_TTL,
+    })) ?? [];
+  return applyLiveScores(rows);
+}
+
+async function scheduleRowsQuery(season: number, week: number): Promise<BoardRow[]> {
   const rows = await sql()`
     with latest as (
       select id, game_id, captured_at, source, bookmaker, spread_line, total_line,
              home_spread_odds, away_spread_odds, over_odds, under_odds, home_moneyline, away_moneyline
       from model.market_lines_latest
+      where game_id = any(array(
+        select game_id from raw.schedules
+        where season = ${season} and week = ${week} and game_type = 'REG'
+      ))
     )
     select s.game_id, s.home_team as home, s.away_team as away,
            to_char(s.gameday, 'YYYY-MM-DD') as gameday, s.gametime, s.location,
@@ -113,11 +128,74 @@ export async function scheduleRows(season: number, week: number): Promise<BoardR
  * the board does not re-derive which run was live at kickoff.
  */
 export async function boardRows(runId: string): Promise<BoardRow[]> {
+  const rows =
+    (await cached(["boardRows", runId], () => boardRowsQuery(runId), {
+      tags: [runTag(runId)],
+      revalidate: LINE_TTL,
+    })) ?? [];
+  return applyLiveScores(rows);
+}
+
+function intOrNull(v: unknown): number | null {
+  if (v == null || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+}
+
+function floatOrNull(v: unknown): number | null {
+  if (v == null || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function espnFrom(row: Record<string, unknown>): EspnScore | null {
+  const state = row.live_state == null ? "" : String(row.live_state);
+  if (state !== "live" && state !== "final") return null;
+  return { state, home_score: intOrNull(row.live_home), away_score: intOrNull(row.live_away) };
+}
+
+/** Scores and kickoff state are read on every load. The cached row keeps the lines.
+ *  The official schedule wins once it has a final. Until then the ESPN scoreboard fills it. */
+async function applyLiveScores(rows: BoardRow[]): Promise<BoardRow[]> {
+  const stamped = rows.map((r) => ({
+    ...r,
+    has_started: hasStarted(r.gameday, r.gametime, r.location),
+  }));
+  if (stamped.length === 0) return stamped;
+  const live = await sql()`
+    select s.game_id, s.home_score, s.away_score, s.result::float8 as result,
+           (s.home_score is not null and s.away_score is not null and s.result is not null) as is_final,
+           g.state as live_state, g.home_score as live_home, g.away_score as live_away
+    from raw.schedules s
+    left join raw.live_games g
+      on g.season = s.season and g.week = s.week
+     and g.home = s.home_team and g.away = s.away_team
+     and g.state in ('live', 'final')
+    where s.game_id = any(${stamped.map((r) => r.game_id)})`;
+  const byId = new Map(live.map((r) => [String(r.game_id), r]));
+  return stamped.map((r) => {
+    const s = byId.get(r.game_id);
+    if (!s) return r;
+    return withEspnScore(
+      {
+        ...r,
+        home_score: intOrNull(s.home_score),
+        away_score: intOrNull(s.away_score),
+        result: floatOrNull(s.result),
+        is_final: Boolean(s.is_final),
+      },
+      espnFrom(s),
+    );
+  });
+}
+
+async function boardRowsQuery(runId: string): Promise<BoardRow[]> {
   const rows = await sql()`
     with latest as (
       select id, game_id, captured_at, source, bookmaker, spread_line, total_line,
              home_spread_odds, away_spread_odds, over_odds, under_odds, home_moneyline, away_moneyline
       from model.market_lines_latest
+      where game_id = any(array(select game_id from model.proj_games where run_id = ${runId}::uuid))
     ),
     newest_edge as (
       select distinct on (e.ref_id) e.ref_id, e.market_line_id

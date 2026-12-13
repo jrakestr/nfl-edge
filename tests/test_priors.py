@@ -696,3 +696,29 @@ def test_roster_admits_active_override_when_feed_says_non_act():
     assert "lower(status) = 'active'" in body
     assert "week = {week}" in body
     assert "(r.status = 'ACT' or r.gsis_id in (select player_id from forced))" in body
+
+
+def test_keep_newest_roster_team_drops_the_old_club_after_a_trade():
+    # Bye week leaves the old club on an earlier roster after the player has already
+    # been published on the new club. The newer week is the team he is on.
+    df = pl.DataFrame({
+        "week": [9, 10, 10],
+        "team": ["PHI", "JAX", "DAL"],
+        "player_id": ["00-0037073", "00-0037073", "other"],
+        "full_name": ["Jordan Davis", "Jordan Davis", "Other"],
+    })
+    out = common.keep_newest_roster_team(df)
+    davis = out.filter(pl.col("player_id") == "00-0037073")
+    assert davis["team"].to_list() == ["JAX"]
+    assert "week" not in out.columns
+    assert set(out["player_id"]) == {"00-0037073", "other"}
+
+
+def test_keep_newest_roster_team_leaves_a_same_week_tie():
+    df = pl.DataFrame({
+        "week": [10, 10],
+        "team": ["PHI", "JAX"],
+        "player_id": ["p", "p"],
+    })
+    out = common.keep_newest_roster_team(df)
+    assert set(out["team"]) == {"PHI", "JAX"}
