@@ -1,4 +1,5 @@
-# The only scheduled job: fresh lines, scores, injury status, DK salary files, a full LOC pull
+# Daily odds, scores, injury status, DK salary files, and a full LOC pull.
+# Week sync is the other schedule (week-sync.yml): checkpoints, and a sim when injuries changed.
 # (standings, not snapshot-only), grading of finished weeks, and the change check. Daily at
 # 8 PM Phoenix (UTC-7, no DST); 3 Odds API credits each. Inactives are pulled by hand
 # (docs/ops.md "Before kickoff"). The LOC page button uses loc.yml. Also has a Run workflow

@@ -1,5 +1,11 @@
 # Status
 
+## Week sync on GitHub (2026-12-10)
+
+What changed: `.github/workflows/week-sync.yml` runs `nfl-edge phase week-sync` at the Phoenix checkpoints (Saturday 20:30 final sim, Sunday and Monday and Thursday 75 minutes before each kickoff window, Tuesday 09:00 grade, Wednesday 15:00 and Friday 12:00 injury reports). The phase grades finished weeks, refreshes this week's inputs, and sims 20,000 draws only when the change check says so or the Saturday run sets `WEEK_SYNC_FORCE_SIM`. A BettingPros HTTP 429 skips the sim and still runs lines on the stored sim. Lineups are 150 per salary file. Daily 20:00 Refresh is unchanged.
+
+What was deferred: contest standings and NFLGameSim pastes still need a file drop. The Mac LaunchAgents are untouched.
+
 ## Margin Elo walk-forward gate keeps `elo_k: 0` (2026-11-29)
 - Fixed live Elo double-counting in `src/nfl_edge/priors/elo.py` (`plan_week` uses stored `mean_spread` when `run_had_elo` is true, recorded via migration `0056_elo_audit_flag.sql`), added `NFL_EDGE_ELO_K` rollback override, and added idempotent `nfl-edge elo-backfill --season YYYY [--k K]`.
 - Verified end-to-end Elo → DK projection pass-through on synthetic priors in `tests/test_elo.py` (all invariants green).

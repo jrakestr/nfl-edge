@@ -9,12 +9,26 @@ Five LaunchAgents on this Mac run the jobs below. Clock times are America/Phoeni
 GitHub → nfl-edge → Actions → **Run phase** → Run workflow: pick a phase (refresh, ingest,
 salaries, sim, lines, props, dfs, grade), optionally "run from here" through DFS, week, slate,
 draws, field size, iterations. One pipeline run at a time. DFS upload CSVs are attached to the
-run as an artifact. **Refresh** is the only schedule (daily 20:00 Phoenix, temporary; see
-STATUS.md) and also has its own button. Each run pulls odds, FantasyPros injuries into
+run as an artifact. **Refresh** stays daily at 20:00 Phoenix (temporary; see STATUS.md)
+and also has its own button. **Week sync** (`.github/workflows/week-sync.yml`) runs the
+catch-up at the checkpoints below, Phoenix time, and sims only when the injury check says
+so. Saturday 20:30 is the exception: that run always builds a new sim. A BettingPros daily
+limit skips the sim and still prices the board on the one already stored.
+
+| Phoenix | What |
+|---|---|
+| Sat 20:30 | Final sim, lines, props, 150 lineups per salary file |
+| Sun 09:45, 12:50, 13:10, 17:05 | 75 minutes before the 1:00, 4:05, 4:25, and 8:20 ET windows |
+| Mon 17:00, Thu 17:00 | 75 minutes before the 8:15 ET window |
+| Tue 09:00 | Grade last week |
+| Wed 15:00, Fri 12:00 | Injury-report pass |
+
+Each Refresh run pulls odds, FantasyPros injuries into
 `raw.player_overrides`, and DK salary files (fetched and loaded into `raw.dk_salaries`), and
-prints the change check; it does not re-sim.
-20:00 is after every inactives list, so inactives are pulled by hand (see Before kickoff). That
-scheduled run includes a full `ingest espn-league` (standings,
+prints the change check; that daily run does not re-sim.
+The 20:00 Refresh is after the inactives lists and does not re-sim. Week sync's checkpoint
+runs pull inactives and re-sim when the injury check says so (see the table above). Refresh
+includes a full `ingest espn-league` (standings,
 scores, rosters, transactions). The LOC page button dispatches `loc.yml`, which is that pull alone.
 
 Salary files come from the DK lobby: `nfl-edge dk-fetch` runs in every Refresh and in the
@@ -29,8 +43,9 @@ Check with `dig +short api.the-odds-api.com`.
 
 Repository secrets (Settings → Secrets and variables → Actions): `DATABASE_URL` (Supabase
 **session pooler** URI; the direct host is IPv6-only and unreachable from Actions),
-`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `ODDS_API_KEY`, `FANTASY_PROS_API_KEY`, `ESPN_S2`,
-`ESPN_SWID`. The repo is public: workflow logs are public, so nothing may print a secret.
+`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `ODDS_API_KEY`, `FANTASY_PROS_API_KEY`,
+`BETTING_PROS_API_KEY`, `ESPN_S2`, `ESPN_SWID`. The repo is public: workflow logs are public,
+so nothing may print a secret.
 
 The Mac LaunchAgents below stay until a full week has run from Actions.
 
