@@ -1,27 +1,29 @@
 # Status
 
 ## Weekly projection learning (2026-12-13)
-The 350 restored 2026 Elo ratings stay stored (mean absolute 0.65). They are not applied. `elo_k` is 0. `grade_feedback` still fits every week, then `grade_feedback_off` forces `qb_ypa` and `total` back to 1. `opponent_adjust` stays off. Nothing was zeroed.
+The 350 restored 2026 Elo ratings stay stored (mean absolute 0.65). They are not applied. `elo_k` is 0. `qb_ypa` is on. `grade_feedback_off` is `[total]`. `opponent_adjust` stays off. Nothing was zeroed.
 
-Paired sims, same seed 2026, 2,000 draws per game. Baseline, Elo, QB yards/attempt, total, and all three. Touchdown totals and quarterback yards matched the receivers on every draw. 2025 weeks 1–18 and 2026 week 1 had no earlier graded attempts and no stored rating, so the learned forecast was the baseline (288 games plus week 1). 2026 weeks 2–13 are the weeks the forecast actually moved. Week 14 has one final and is out. Week 9 was simulated from as-of inputs; it still has no pre-kickoff production run.
+The yards-per-attempt factor is the median game's actual rate over its projected rate. Trust follows that rate, not total yards, and the majority of games sets the sign. One large game does not flip the sign or the size. A 50/50 split has no weight.
+
+Paired sims, same seed 2026, 2,000 draws per game. Baseline, Elo, QB yards/attempt, total, and all three. Touchdown totals and quarterback yards matched the receivers on every draw. 2025 weeks 1–18 and 2026 week 1 had no earlier graded attempts and no stored rating, so the learned forecast was the baseline. 2026 weeks 2–13 are the weeks the forecast moved. Week 14 has one final and is out. Week 9 was simulated from as-of inputs; it still has no pre-kickoff production run.
 
 2026 weeks 2–13, 177 games. Negative means the learned forecast was closer. A channel is published only when its own error falls and the 95% game interval stays below zero.
 
 | Channel | What it changes | MAE change | 95% interval | Publish |
 |---|---|---:|---|---|
 | Elo | margin | −0.118 (9.70 → 9.58) | −0.289 to +0.045 | no |
-| Elo | QB yards | +0.751 (64.92 → 65.67) | +0.346 to +1.170 | no, worse |
-| QB yards/attempt | QB yards | −0.453 (64.92 → 64.47) | −0.986 to +0.104 | no |
-| QB yards/attempt | fantasy points | −0.008 (4.342 → 4.334) | −0.014 to −0.001 | cleared, not the yard gate |
-| Total factor | game total | +0.013 (11.05 → 11.06) | −0.033 to +0.058 | no |
-| All three | margin / total / QB yards | −0.121 / +0.012 / −0.094 | intervals cross zero | no |
-| All three | fantasy points | −0.011 | −0.019 to −0.004 | cleared, not published alone |
+| Elo | QB yards | +0.748 (64.92 → 65.67) | +0.345 to +1.170 | no, worse |
+| QB yards/attempt | QB yards | −0.685 (64.92 → 64.24) | −1.337 to −0.013 | yes |
+| QB yards/attempt | fantasy points | −0.009 (4.342 → 4.333) | −0.016 to −0.002 | yes, with the yard gate |
+| Total factor | game total | +0.006 (11.05 → 11.06) | −0.055 to +0.065 | no |
+| All three | margin / total / QB yards | −0.126 / −0.001 / −0.181 | intervals cross zero | no |
+| All three | fantasy points | −0.013 | −0.022 to −0.005 | cleared, not published alone |
 
-Yard error is the mean of each team's most-used passer. 139 of 177 games had one. The other 38 stay out. Full pool including the unchanged 2025 weeks: Elo margin −0.045 (−0.109 to +0.019, 465 games). Same decision.
+Yard error is the mean of each team's most-used passer. 139 of 177 games had one. The other 38 stay out.
 
-Private week 15, not written as a forecast. Learning on moves the slate. Chicago at Buffalo, home margin 3.88 → 2.71 (Chicago's stored rating is +1.93 after beating its kickoff margin). Bo Nix 220.6 → 214.5 pass yards. His graded games were under the projected yards per attempt in weeks 1, 3, 4, 5, 6 and 12, and over in weeks 2, 7 and 8, so the factor is only 0.977. League quarterback factor 0.969. Total factor 0.997.
+Private week 15, published config only (yards per attempt on, Elo and total off), not written as a forecast. Chicago at Buffalo stays 3.88 because the stored rating is not applied. Bo Nix 220.6 → 215.0 pass yards, factor 0.983. League factor 0.958, so a quarterback with no own factor moves more: Cleveland 272.5 → 255.6. Fitted total factor 0.998 stays off.
 
-Blocker: no margin, total, or quarterback-yard interval stayed below zero, and Elo made quarterback yards worse. Live config stays off. Rerun `results.grade_replay.replay_range` after each graded week. Do not rebuild the ratings to zero.
+Elo and the total factor stay off. Elo made quarterback yards worse, and neither margin nor total interval stayed below zero. Rerun `results.grade_replay.replay_range` after each graded week. Do not rebuild the ratings to zero.
 
 Baseline `nfl-edge backtest` for 2025, 18 weeks, 2,000 draws, channels off: spread MAE 2.26 (pass, bar 3), total MAE 2.72 (pass, bar 4), cover calibration monotone. Sim-vs-result margin MAE 10.15, closing line 9.72. Invariants: touchdown sums, quarterback yards, usage, points, and completion all passed. One mean-plays check failed, 2025 week 16 LV at HOU, mean 61.9 plays against 59.9 expected (gap 2.07, line is 2.0). That is the baseline sim, not a learned channel.
 

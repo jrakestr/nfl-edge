@@ -188,6 +188,30 @@ def test_grade_fit_without_history_is_no_change():
 def test_split_misses_get_no_trust_and_a_small_sample_stays_near_the_league():
     assert GF._trust([10.0, -10.0, 10.0, -10.0], 32) == 0.0
     assert GF._trust([1.0, 1.0, 1.0, 1.0], 4) == pytest.approx(0.5)
+    # Eight small misses one way and one huge miss the other. The huge game does
+    # not erase the eight: same=8, n=9, n_eff=7, trust=7/11.
+    assert GF._trust([-1.0] * 8 + [100.0], 4) == pytest.approx(7 / 11)
+
+
+def test_one_outlier_does_not_erase_the_typical_miss():
+    typical = [_qb_grade(2026, 1, 210.0, 30.0, 180.0, 30.0, player_id="qb") for _ in range(8)]
+    outlier = _qb_grade(2026, 1, 210.0, 30.0, 800.0, 30.0, player_id="qb")
+    fitted = GF.fit(typical + [outlier], [], 2026, 2, k=32)
+    assert fitted["qb_ypa"] < 1.0
+    short = [_total_grade(2026, 1, 44.0, 42.0) for _ in range(8)]
+    blowout = _total_grade(2026, 1, 44.0, 90.0)
+    totals = GF.fit([], short + [blowout], 2026, 2, k=32)
+    assert totals["total"] < 1.0
+
+
+def test_ypa_trust_follows_efficiency_not_attempt_volume():
+    # Six games: fewer yards and a lower rate. Three games: fewer yards on far
+    # fewer attempts, so the rate is higher. The typical game was less efficient,
+    # so the factor falls even though the yard-weighted rate across all nine rises.
+    short = [_qb_grade(2026, 1, 200.0, 40.0, 190.0, 40.0) for _ in range(6)]
+    volume = [_qb_grade(2026, 1, 300.0, 50.0, 240.0, 20.0) for _ in range(3)]
+    fitted = GF.fit(short + volume, [], 2026, 2, k=4)
+    assert fitted["qb_ypa"] < 1.0
     league = [_qb_grade(2026, 1, 200.0, 30.0, 160.0, 30.0, player_id="other") for _ in range(40)]
     one = _qb_grade(2026, 1, 200.0, 30.0, 80.0, 30.0, player_id="new")
     fitted = GF.fit(league + [one], [], 2026, 2, k=32, pool_k=8)

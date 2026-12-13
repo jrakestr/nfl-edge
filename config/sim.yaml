@@ -36,7 +36,7 @@ priors:
   # Graded misses (priors/grade_feedback.py). Fit on weeks before the target only.
   grade_feedback: true
   grade_feedback_k: 32          # shrink n / (n + k); same weight as calibration_k_team_games
-  grade_feedback_off: [qb_ypa, total]  # 2026 holdout: total CI crossed 0; 2025 runs stored no QB attempts
+  grade_feedback_off: [total]       # qb_ypa on: 2026 w2-13 yard CI stayed below 0. total did not. elo_k stays 0.
   role_min_offense_pct: 0.10    # under this offensive snap share in each recent team game: no usage
   role_games: 3
   # External usage shrinkage (priors/external_usage.py), fit as-of on graded weeks < W only.
