@@ -1,4 +1,4 @@
-import { cached, RUN_TTL, runTag } from "@/lib/cache";
+import { cached, LINE_TTL, RUN_TTL, runTag, weekTag } from "@/lib/cache";
 import { cache } from "react";
 import { sql } from "@/lib/db";
 import { settingsFromLineup, type DfsBuildSettings } from "@/lib/dfs-settings";
@@ -17,7 +17,14 @@ export function slateId(season: number, week: number, slate: string): string {
 }
 
 /** Distinct ingested slate keys for the week (main first). Not a hardcoded trio. */
-export const slatesForWeek = cache(slatesForWeekQuery);
+export const slatesForWeek = cache(async (season: number, week: number, site: string): Promise<string[]> => {
+  return (
+    (await cached(["slatesForWeek", season, week, site], () => slatesForWeekQuery(season, week, site), {
+      tags: [weekTag(season, week)],
+      revalidate: LINE_TTL,
+    })) ?? []
+  );
+});
 
 async function slatesForWeekQuery(season: number, week: number, site: string): Promise<string[]> {
   const rows = await sql()`
@@ -35,6 +42,17 @@ async function slatesForWeekQuery(season: number, week: number, site: string): P
 
 /** Distinct DK game_info strings for this slate (used to filter the week's games). */
 export async function slateGameInfos(site: string, slateId: string): Promise<string[]> {
+  const m = slateId.match(/^(\d{4})_(\d{1,2})_/);
+  const tags = m ? [weekTag(Number(m[1]), Number(m[2])), `slate:${site}:${slateId}`] : [`slate:${site}:${slateId}`];
+  return (
+    (await cached(["slateGameInfos", site, slateId], () => slateGameInfosQuery(site, slateId), {
+      tags,
+      revalidate: LINE_TTL,
+    })) ?? []
+  );
+}
+
+async function slateGameInfosQuery(site: string, slateId: string): Promise<string[]> {
   const rows = await sql()`
     select distinct game_info
     from raw.dk_salaries

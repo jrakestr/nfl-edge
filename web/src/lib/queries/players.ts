@@ -173,6 +173,14 @@ async function latestSlateLinesQuery(
   week: number,
 ): Promise<Record<string, SlateLineInfo>> {
   const rows = await sql()`
+    with latest as (
+      select game_id, spread_line, total_line
+      from model.market_lines_latest
+      where game_id = any(array(
+        select game_id from raw.schedules
+        where season = ${season} and week = ${week} and game_type = 'REG'
+      ))
+    )
     select s.game_id,
            coalesce(m.spread_line, s.spread_line, pg.fair_spread)::float8 as market_spread,
            coalesce(m.total_line, s.total_line, pg.fair_total)::float8 as market_total,
@@ -181,7 +189,7 @@ async function latestSlateLinesQuery(
              or (m.total_line is null and s.total_line is null and pg.fair_total is not null)
            ) as market_line_is_fair
     from raw.schedules s
-    left join model.market_lines_latest m on m.game_id = s.game_id
+    left join latest m on m.game_id = s.game_id
     left join model.proj_games pg on pg.run_id = ${runId}::uuid and pg.game_id = s.game_id
     where s.season = ${season} and s.week = ${week} and s.game_type = 'REG'`;
   const out: Record<string, SlateLineInfo> = {};
@@ -376,6 +384,17 @@ export async function oppPlusMinusByTeamPos(
   week: number,
 ): Promise<Map<string, number>> {
   if (week <= 1) return new Map();
+  const hit = await cached(["oppPlusMinus", season, week], () => oppPlusMinusQuery(season, week), {
+    tags: [weekTag(season, week)],
+    revalidate: RUN_TTL,
+  });
+  return hit ? new Map(Object.entries(hit)) : new Map();
+}
+
+async function oppPlusMinusQuery(
+  season: number,
+  week: number,
+): Promise<Record<string, number>> {
   try {
     const rows = await sql()`
       with team_pos_game as (
@@ -401,15 +420,15 @@ export async function oppPlusMinusByTeamPos(
       select d.def_team, d.position, (d.avg_allowed - l.lg_allowed)::float8 as opp_pm
       from def_avg d
       join league_avg l on l.position = d.position`;
-    const out = new Map<string, number>();
+    const out: Record<string, number> = {};
     for (const r of rows) {
       if (r.def_team && r.position && r.opp_pm != null) {
-        out.set(`${String(r.def_team)}:${String(r.position)}`, Number(r.opp_pm));
+        out[`${String(r.def_team)}:${String(r.position)}`] = Number(r.opp_pm);
       }
     }
     return out;
   } catch {
-    return new Map();
+    return {};
   }
 }
 
