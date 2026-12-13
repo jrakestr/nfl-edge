@@ -76,6 +76,7 @@ def build(season: int, week: int, c: dict | None = None) -> Priors:
         q = grade_feedback.apply_qb(q, grade["qb_ypa"], grade.get("qb_factors"))
         tp = team.TeamPriors(grade_feedback.apply_scoring(tp.teams, grade["total"]), tp.league)
     factors["qb_ypa"] = grade["qb_ypa"]
+    factors["qb_factors"] = dict(grade.get("qb_factors") or {})
     factors["total"] = grade["total"]
     if c.get("external_usage_blend", False):
         ext_hist = external_usage.load_history(season, week)
