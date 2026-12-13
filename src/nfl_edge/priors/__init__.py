@@ -73,7 +73,7 @@ def build(season: int, week: int, c: dict | None = None) -> Priors:
             ),
             list(c.get("grade_feedback_off") or []),
         )
-        q = grade_feedback.apply_qb(q, grade["qb_ypa"])
+        q = grade_feedback.apply_qb(q, grade["qb_ypa"], grade.get("qb_factors"))
         tp = team.TeamPriors(grade_feedback.apply_scoring(tp.teams, grade["total"]), tp.league)
     factors["qb_ypa"] = grade["qb_ypa"]
     factors["total"] = grade["total"]

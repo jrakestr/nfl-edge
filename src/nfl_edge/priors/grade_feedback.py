@@ -27,15 +27,58 @@ CLIP = calibration.CLIP
 
 
 def _shrink(raw: float | None, n: int, k: float) -> float:
+    """Same-direction history. Kept so a consistent miss still uses n/(n+k)."""
     if raw is None or n <= 0:
         return 1.0
-    w = n / (n + float(k))
-    return min(CLIP[1], max(CLIP[0], 1.0 + w * (raw - 1.0)))
+    return _factor(raw, [raw - 1.0] * n, k)
 
 
 def _before(row: dict, season: int, week: int) -> bool:
     s, w = int(row["season"]), int(row["week"])
+    if s < season and w == 18:
+        return False
     return s < season or (s == season and w < week)
+
+
+def _trust(errors: list[float], k: float) -> float:
+    """How much of the miss to believe. Every miss the same way uses n/(n+k).
+    A split between over and under is no trust."""
+    n = len(errors)
+    if n == 0:
+        return 0.0
+    mean = sum(errors) / n
+    if mean == 0.0:
+        return 0.0
+    same = sum(1 for error in errors if error * mean > 0)
+    n_eff = n * max(0.0, 2.0 * same / n - 1.0)
+    return n_eff / (n_eff + float(k))
+
+
+def _factor(raw: float | None, errors: list[float], k: float) -> float:
+    if raw is None:
+        return 1.0
+    return min(CLIP[1], max(CLIP[0], 1.0 + _trust(errors, k) * (raw - 1.0)))
+
+
+def _yard_errors(rows: list[dict]) -> list[float]:
+    out = []
+    for row in rows:
+        py, pa = row.get("proj_pass_yds"), row.get("proj_pass_att")
+        ay, aa = row.get("actual_pass_yds"), row.get("actual_pass_att")
+        if None in (py, pa, ay, aa) or float(pa) <= 0 or float(aa) <= 0 or float(py) <= 0:
+            continue
+        out.append(float(ay) - float(py))
+    return out
+
+
+def _total_errors(rows: list[dict]) -> list[float]:
+    out = []
+    for row in rows:
+        sim, actual = row.get("sim_total"), row.get("actual_total")
+        if sim is None or actual is None or float(sim) <= 0:
+            continue
+        out.append(float(actual) - float(sim))
+    return out
 
 
 def _qb_ratio(rows: list[dict]) -> tuple[float | None, int]:
@@ -74,24 +117,66 @@ def _total_ratio(rows: list[dict]) -> tuple[float | None, int]:
 
 
 def fit(qb_rows: list[dict], total_rows: list[dict], season: int, week: int,
-        k: float = 32.0) -> dict[str, float]:
-    """Factors from graded rows strictly before (season, week). Empty -> 1."""
-    raw_q, n_q = _qb_ratio([r for r in qb_rows if _before(r, season, week)])
-    raw_t, n_t = _total_ratio([r for r in total_rows if _before(r, season, week)])
-    return {"qb_ypa": _shrink(raw_q, n_q, k), "total": _shrink(raw_t, n_t, k)}
+        k: float = 32.0, pool_k: float = 8.0) -> dict:
+    """Factors from graded rows strictly before (season, week). Empty -> 1.
+
+    The league factor is the direction of actual minus projected, weighted by how
+    consistently that miss repeats. A quarterback with few graded games is pulled
+    toward that league ratio before the same trust weight is applied. The total
+    factor does not use the margin.
+    """
+    qb_prior = [row for row in qb_rows if _before(row, season, week)]
+    total_prior = [row for row in total_rows if _before(row, season, week)]
+    raw_q, _n_q = _qb_ratio(qb_prior)
+    league = _factor(raw_q, _yard_errors(qb_prior), k)
+    by_player: dict[str, float] = {}
+    grouped: dict[str, list[dict]] = defaultdict(list)
+    for row in qb_prior:
+        if row.get("player_id"):
+            grouped[str(row["player_id"])].append(row)
+    for player_id, rows in grouped.items():
+        raw, n = _qb_ratio(rows)
+        if raw is None or raw_q is None:
+            continue
+        weight = n / (n + float(pool_k))
+        pooled = raw_q + weight * (raw - raw_q)
+        by_player[player_id] = _factor(pooled, _yard_errors(rows), k)
+    raw_t, _n_t = _total_ratio(total_prior)
+    return {
+        "qb_ypa": league,
+        "qb_factors": by_player,
+        "total": _factor(raw_t, _total_errors(total_prior), k),
+    }
 
 
-def mask_off(factors: dict[str, float], off: list[str]) -> dict[str, float]:
+def mask_off(factors: dict, off: list[str]) -> dict:
     out = dict(factors)
     for channel in off:
         if channel in out:
             out[channel] = 1.0
+        if channel == "qb_ypa":
+            out["qb_factors"] = {}
     return out
 
 
-def apply_qb(qb: pl.DataFrame, factor: float) -> pl.DataFrame:
-    """Multiply qb_pass_factor. Leaves attempts, shares, and the raw YPA columns."""
-    if qb.is_empty() or factor == 1.0 or "qb_pass_factor" not in qb.columns:
+def apply_qb(qb: pl.DataFrame, factor: float, by_player: dict[str, float] | None = None
+             ) -> pl.DataFrame:
+    """Multiply qb_pass_factor. A known quarterback uses his own factor; anyone
+    else uses the league factor. Attempts, shares, and raw YPA stay put."""
+    if qb.is_empty() or "qb_pass_factor" not in qb.columns:
+        return qb
+    players = by_player or {}
+    if players and "qb_id" in qb.columns:
+        factors = [
+            float(players.get(str(qb_id), factor))
+            for qb_id in qb["qb_id"].to_list()
+        ]
+        if float(factor) == 1.0 and all(item == 1.0 for item in factors):
+            return qb
+        return qb.with_columns(
+            (pl.col("qb_pass_factor") * pl.Series("grade_factor", factors)).alias("qb_pass_factor")
+        )
+    if float(factor) == 1.0:
         return qb
     return qb.with_columns((pl.col("qb_pass_factor") * float(factor)).alias("qb_pass_factor"))
 
@@ -133,7 +218,7 @@ def load_qb(season: int, week: int) -> list[dict]:
     """Quarterback passing rows from graded weeks before (season, week)."""
     return read_sql(
         """
-        select season, week,
+        select season, week, player_id,
                proj_pass_yds::float8 as proj_pass_yds,
                proj_pass_att::float8 as proj_pass_att,
                actual_pass_yds::float8 as actual_pass_yds,

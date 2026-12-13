@@ -164,9 +164,9 @@ def test_apply_teams_scales_pass_rate():
 
 # --------------------------------------------------------------- graded misses
 
-def _qb_grade(season, week, proj_yds, proj_att, act_yds, act_att):
+def _qb_grade(season, week, proj_yds, proj_att, act_yds, act_att, player_id=None):
     return {
-        "season": season, "week": week,
+        "season": season, "week": week, "player_id": player_id,
         "proj_pass_yds": proj_yds, "proj_pass_att": proj_att,
         "actual_pass_yds": act_yds, "actual_pass_att": act_att,
     }
@@ -182,7 +182,35 @@ def _shrunk(raw: float, n: int, k: float = 32.0) -> float:
 
 
 def test_grade_fit_without_history_is_no_change():
-    assert GF.fit([], [], 2026, 5, k=32) == GF.NO_CHANGE
+    assert GF.fit([], [], 2026, 5, k=32) == {**GF.NO_CHANGE, "qb_factors": {}}
+
+
+def test_split_misses_get_no_trust_and_a_small_sample_stays_near_the_league():
+    assert GF._trust([10.0, -10.0, 10.0, -10.0], 32) == 0.0
+    assert GF._trust([1.0, 1.0, 1.0, 1.0], 4) == pytest.approx(0.5)
+    league = [_qb_grade(2026, 1, 200.0, 30.0, 160.0, 30.0, player_id="other") for _ in range(40)]
+    one = _qb_grade(2026, 1, 200.0, 30.0, 80.0, 30.0, player_id="new")
+    fitted = GF.fit(league + [one], [], 2026, 2, k=32, pool_k=8)
+    assert fitted["qb_ypa"] < 1.0
+    assert fitted["qb_factors"]["other"] < fitted["qb_factors"]["new"] < 1.0
+
+
+def test_prior_season_week_18_is_not_a_graded_miss():
+    rested = [_qb_grade(2025, 18, 100.0, 20.0, 10.0, 20.0) for _ in range(40)]
+    played = [_qb_grade(2025, 10, 200.0, 30.0, 160.0, 30.0) for _ in range(40)]
+    fitted = GF.fit(rested + played, [], 2026, 1, k=32)
+    only_played = GF.fit(played, [], 2026, 1, k=32)
+    assert fitted["qb_ypa"] == pytest.approx(only_played["qb_ypa"])
+
+
+def test_qb_grade_uses_the_player_factor_and_leaves_the_total_alone():
+    qb = pl.DataFrame({
+        "team": ["SF", "KC"],
+        "qb_id": ["low", "other"],
+        "qb_pass_factor": [1.0, 1.0],
+    })
+    out = GF.apply_qb(qb, 0.95, {"low": 0.80})
+    assert out["qb_pass_factor"].to_list() == pytest.approx([0.80, 0.95])
 
 
 def test_grade_fit_excludes_the_target_week_and_matches_volume_shrink():
