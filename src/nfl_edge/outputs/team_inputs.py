@@ -11,6 +11,13 @@ from .. import priors as pr
 from ..db import insert
 
 
+def _qb_grade_factor(calibration: dict, qb_id: str | None) -> float:
+    by_player = calibration.get("qb_factors") or {}
+    if qb_id and qb_id in by_player:
+        return float(by_player[qb_id])
+    return float(calibration.get("qb_ypa", 1.0))
+
+
 def snapshot_from_priors(run_id: str, priors: pr.Priors, cfg: dict) -> pl.DataFrame:
     """One row per team from the in-memory priors object. Empty frame if no teams."""
     from ..sim.slate import team_prior
@@ -45,6 +52,8 @@ def snapshot_from_priors(run_id: str, priors: pr.Priors, cfg: dict) -> pl.DataFr
             "league_off_ppd": float(league["off_ppd"]),
             "league_def_ppd_allowed": float(league["def_ppd_allowed"]),
             "elo_rating": float((priors.elo or {}).get(team, 0.0)),
+            "qb_grade_factor": _qb_grade_factor(priors.calibration or {}, q.get("qb_id")),
+            "total_grade_factor": float((priors.calibration or {}).get("total", 1.0)),
         })
     if not rows:
         return pl.DataFrame(schema={
@@ -53,7 +62,8 @@ def snapshot_from_priors(run_id: str, priors: pr.Priors, cfg: dict) -> pl.DataFr
             "neutral_pass_rate": pl.Float64, "qb_starter_id": pl.Utf8, "qb_lookback_id": pl.Utf8,
             "qb_lookback_att": pl.Float64, "qb_starter_att": pl.Float64, "qb_pass_factor": pl.Float64,
             "league_off_ppd": pl.Float64, "league_def_ppd_allowed": pl.Float64,
-            "elo_rating": pl.Float64,
+            "elo_rating": pl.Float64, "qb_grade_factor": pl.Float64,
+            "total_grade_factor": pl.Float64,
         })
     return pl.DataFrame(rows)
 

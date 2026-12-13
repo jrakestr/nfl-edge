@@ -642,6 +642,52 @@ def test_efficiency_neff_is_kish_on_touch_weights():
     assert star["yds_per_target"] == pytest.approx(expected)
 
 
+def _opp_game(week, team, opponent, points, opp_points, drives=10):
+    return {
+        "season": 2025, "week": week, "game_id": f"{week}-{team}-{opponent}",
+        "team": team, "opponent": opponent, "plays": 60, "drives": drives,
+        "points": points, "fg_made": 1, "td": 2, "pass_td": 1, "pass_att": 30,
+        "dropbacks": 32, "sacks": 2, "interceptions": 1, "neutral_pass_rate": 0.55,
+        "opp_points": opp_points, "opp_drives": drives,
+    }
+
+
+def _opp_frame() -> pl.DataFrame:
+    # A scores 30 on W. W allows 40 to X and 40 to Y in its other games, so A's
+    # points came against a soft defense. Everyone else is near the league rate.
+    rows = [
+        _opp_game(1, "A", "W", 30, 20), _opp_game(1, "W", "A", 20, 30),
+        _opp_game(2, "X", "W", 40, 20), _opp_game(2, "W", "X", 20, 40),
+        _opp_game(3, "Y", "W", 40, 20), _opp_game(3, "W", "Y", 20, 40),
+        _opp_game(4, "X", "Y", 20, 20), _opp_game(4, "Y", "X", 20, 20),
+    ]
+    return pl.DataFrame(rows)
+
+
+def test_opponent_adjustment_lowers_points_scored_on_a_soft_defense():
+    games = _opp_frame()
+    raw = team.build(games, 2026, 1, {**CFG, "shrink_k_team": 0, "opponent_adjust": False})
+    adj = team.build(games, 2026, 1, {**CFG, "shrink_k_team": 0, "opponent_adjust": True})
+    raw_a = raw.teams.filter(pl.col("team") == "A")["off_ppd"][0]
+    adj_a = adj.teams.filter(pl.col("team") == "A")["off_ppd"][0]
+    assert raw_a == pytest.approx(3.0)
+    assert adj_a < raw_a
+
+
+def test_opponent_adjustment_requires_the_opponent_column():
+    with pytest.raises(ValueError, match="opponent"):
+        team.build(_frame(1), 2025, 9, {**CFG, "opponent_adjust": True})
+
+
+def test_margin_shift_is_the_drive_scaled_rate_change():
+    games = _opp_frame()
+    off = team.build(games, 2026, 1, {**CFG, "shrink_k_team": 0})
+    on = team.build(games, 2026, 1, {**CFG, "shrink_k_team": 0, "opponent_adjust": True})
+    shift = team.margin_shift(off, on, "A", "X")
+    assert shift is not None and shift != 0.0
+    assert team.margin_shift(off, on, "NO", "X") is None
+
+
 def test_roster_admits_active_override_when_feed_says_non_act():
     # A player the roster feed still lists EXE/RES enters the pool only through a manual
     # `active` override for that exact week (Jacobs wk7 2026: FantasyPros projected him,

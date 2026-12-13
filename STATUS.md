@@ -1,5 +1,32 @@
 # Status
 
+## Weekly projection learning (2026-12-13)
+The 350 restored 2026 Elo ratings stay stored (mean absolute 0.65). They are not applied. `elo_k` is 0. `qb_ypa` is on. `grade_feedback_off` is `[total]`. `opponent_adjust` stays off. Nothing was zeroed.
+
+The yards-per-attempt factor is the median game's actual rate over its projected rate. Trust follows that rate, not total yards, and the majority of games sets the sign. One large game does not flip the sign or the size. A 50/50 split has no weight.
+
+Paired sims, same seed 2026, 2,000 draws per game. Baseline, Elo, QB yards/attempt, total, and all three. Touchdown totals and quarterback yards matched the receivers on every draw. 2025 weeks 1–18 and 2026 week 1 had no earlier graded attempts and no stored rating, so the learned forecast was the baseline. 2026 weeks 2–13 are the weeks the forecast moved. Week 14 has one final and is out. Week 9 was simulated from as-of inputs; it still has no pre-kickoff production run.
+
+2026 weeks 2–13, 177 games. Negative means the learned forecast was closer. A channel is published only when its own error falls and the 95% game interval stays below zero.
+
+| Channel | What it changes | MAE change | 95% interval | Publish |
+|---|---|---:|---|---|
+| Elo | margin | −0.118 (9.70 → 9.58) | −0.289 to +0.045 | no |
+| Elo | QB yards | +0.748 (64.92 → 65.67) | +0.345 to +1.170 | no, worse |
+| QB yards/attempt | QB yards | −0.685 (64.92 → 64.24) | −1.337 to −0.013 | yes |
+| QB yards/attempt | fantasy points | −0.009 (4.342 → 4.333) | −0.016 to −0.002 | yes, with the yard gate |
+| Total factor | game total | +0.006 (11.05 → 11.06) | −0.055 to +0.065 | no |
+| All three | margin / total / QB yards | −0.126 / −0.001 / −0.181 | intervals cross zero | no |
+| All three | fantasy points | −0.013 | −0.022 to −0.005 | cleared, not published alone |
+
+Yard error is the mean of each team's most-used passer. 139 of 177 games had one. The other 38 stay out.
+
+Private week 15, published config only (yards per attempt on, Elo and total off), not written as a forecast. Chicago at Buffalo stays 3.88 because the stored rating is not applied. Bo Nix 220.6 → 215.0 pass yards, factor 0.983. League factor 0.958, so a quarterback with no own factor moves more: Cleveland 272.5 → 255.6. Fitted total factor 0.998 stays off.
+
+Elo and the total factor stay off. Elo made quarterback yards worse, and neither margin nor total interval stayed below zero. Rerun `results.grade_replay.replay_range` after each graded week. Do not rebuild the ratings to zero.
+
+Baseline `nfl-edge backtest` for 2025, 18 weeks, 2,000 draws, channels off: spread MAE 2.26 (pass, bar 3), total MAE 2.72 (pass, bar 4), cover calibration monotone. Sim-vs-result margin MAE 10.15, closing line 9.72. Invariants: touchdown sums, quarterback yards, usage, points, and completion all passed. One mean-plays check failed, 2025 week 16 LV at HOU, mean 61.9 plays against 59.9 expected (gap 2.07, line is 2.0). That is the baseline sim, not a learned channel.
+
 ## Week sync on GitHub (2026-12-10)
 
 What changed: `.github/workflows/week-sync.yml` runs `nfl-edge phase week-sync` at the Phoenix checkpoints (Saturday 20:30 final sim, Sunday and Monday and Thursday 75 minutes before each kickoff window, Tuesday 09:00 grade, Wednesday 15:00 and Friday 12:00 injury reports). The phase grades finished weeks, refreshes this week's inputs, and sims 20,000 draws only when the change check says so or the Saturday run sets `WEEK_SYNC_FORCE_SIM`. A BettingPros HTTP 429 skips the sim and still runs lines on the stored sim. Lineups are 150 per salary file. Daily 20:00 Refresh is unchanged.
@@ -12,7 +39,7 @@ What was deferred: contest standings and NFLGameSim pastes still need a file dro
 - Walk-forward MAE gate across 2025 (n=272 latest backtest runs) and 2026 Weeks 1–11 (n=151 predated runs):
   - **2025**: `k=0.0` `10.1424` vs `k=0.02` `10.0873` (`-0.0551`, under `MAE_BAR=0.15`), `k=0.05` `10.1463`, `k=0.1` `10.3878`, `k=0.2` `10.9639`.
   - **2026**: `k=0.0` `9.8922` vs `k=0.02` `9.9023` (`+0.0101`), `k=0.05` `9.9650`, `k=0.1` `10.1628`, `k=0.2` `10.7670`.
-- Decision: `elo_k: 0` stays unchanged in `config/sim.yaml` (`elo-backfill --season 2026 --k 0` ran idempotently). Follow-up: test opponent-adjusted points-per-drive in `priors/team.py` instead of stacking raw margin Elo on top of 6-week recency-weighted PPD.
+- Decision: `elo_k: 0` stays unchanged in `config/sim.yaml`. A later `elo-backfill --k 0` zeroed the stored 2026 ratings; those rows were restored from the ledger (see the 2026-12-13 section). Do not run that backfill again.
 
 ## External usage blend promoted ON (`external_usage_blend: true`, 2026-11-10)
 - Tested `priors/external_usage.py` out-of-sample across Weeks 5–8 (57 games, 1,333 skill player-games, 5,000 game-level bootstrap resamples) using strictly pre-kickoff FantasyPros snapshots and NFLGameSim player projections, plus 5,000-draw simulations of every game (0 invariant failures).

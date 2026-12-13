@@ -370,6 +370,7 @@ def simulate_one(g: dict, priors: pr.Priors, cfg: dict, rules: dict, n: int, see
                 "stat_summary": {**{k: _summarize(k, p.stats(i)[k]) for k in
                                     ("pass_yds", "pass_td", "int", "rush_yds", "rush_td", "rec",
                                      "rec_yds", "rec_td")},
+                                 "pass_att": _summarize("pass_att", p.pass_att[i]),
                                  "targets": _summarize("targets", p.targets[i]),
                                  "carries": _summarize("carries", p.carries[i]),
                                  "fpts_ppr": _summarize("fpts_ppr", s["ppr"])},

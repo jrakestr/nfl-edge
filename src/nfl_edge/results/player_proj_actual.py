@@ -1,14 +1,16 @@
 """Projected vs actual DK points per player, from the kickoff-locked run of each game.
 
-Diagnostic only. Nothing here reads or writes priors, sim parameters, or config; the bias
-report in this module lists candidates, it does not apply them.
+priors/calibration.py and priors/grade_feedback.py read earlier weeks of this table
+when fitting as-of corrections. The bias report in this module lists candidates; it
+does not apply them.
 
 Residual = actual - projected, so a positive residual means we underproject.
 Projection is model.proj_players on the newest run predating each game's kickoff (the rule
 grade.run uses). A final game with no such run uses the earliest run that projected it,
-so a played week is not dropped because the sim landed after kickoff. DK p50 and pass
-attempts are not stored in Postgres; they are read from the draw parquet at grade time
-and are null once that parquet is pruned.
+so a played week is not dropped because the sim landed after kickoff. Pass attempts
+are stored on the projection (`stat_summary.pass_att`). Older runs that only have them
+in the draw file keep the graded value when that file is later removed. A run whose
+note starts with `replay` is a historical rerun and is not the original forecast.
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 
 from ..config import ROOT
-from ..db import read_sql, upsert
+from ..db import execute, read_sql, upsert
 from ..rebuild import games_missing_result
 from .grade import kickoff_at, run_for_kickoff
 
@@ -160,7 +162,8 @@ def build_rows(
             "residual_dk": (None if actual_dk is None or mean is None
                             else residual(actual_dk, mean)),
             "proj_targets": _mean_of(s, "targets"), "proj_carries": _mean_of(s, "carries"),
-            "proj_pass_att": _num(ds.get("pass_att_mean")),
+            "proj_pass_att": _num(ds.get("pass_att_mean")) if ds.get("pass_att_mean") is not None
+            else _mean_of(s, "pass_att"),
             "proj_pass_yds": _mean_of(s, "pass_yds"), "proj_rush_yds": _mean_of(s, "rush_yds"),
             "proj_rec_yds": _mean_of(s, "rec_yds"),
             "actual_targets": _raw(stats, "targets") if has else None,
@@ -207,6 +210,42 @@ def _draw_stats(proj: list[dict]) -> dict[tuple[str, str], dict]:
     return out
 
 
+def graded_runs(runs: list[dict]) -> list[dict]:
+    """Original forecasts only. A historical replay is not the pre-kickoff projection."""
+    return [row for row in runs if not str(row.get("note") or "").startswith("replay")]
+
+
+def stale_grade_rows(stored: list[dict], chosen: dict[str, str]) -> list[dict]:
+    """Rows whose game is being graded from a different run. Those are not a second week."""
+    stale = []
+    for row in stored:
+        game_id = str(row.get("game_id") or "")
+        run_id = chosen.get(game_id)
+        if run_id is None or str(row.get("run_id")) == str(run_id):
+            continue
+        stale.append(row)
+    return stale
+
+
+def keep_stored_draws(rows: list[dict], stored: list[dict]) -> list[dict]:
+    """A rebuild with no draw file must not wipe attempts or DK p50 already graded."""
+    prior = {
+        (str(row["run_id"]), str(row["player_id"])): row for row in stored
+    }
+    out = []
+    for row in rows:
+        old = prior.get((str(row["run_id"]), str(row["player_id"])))
+        if old is None:
+            out.append(row)
+            continue
+        merged = dict(row)
+        for key in ("proj_pass_att", "proj_dk_p50"):
+            if merged.get(key) is None and old.get(key) is not None:
+                merged[key] = old[key]
+        out.append(merged)
+    return out
+
+
 def build_week(season: int, week: int, *, missing_games_only: bool = False) -> dict:
     """Write model.player_proj_actual for a fully final week. Fails closed with a reason.
 
@@ -225,10 +264,11 @@ def build_week(season: int, week: int, *, missing_games_only: bool = False) -> d
     if actual.is_empty():
         return skip(season, week, "scores unpublished; run score-actuals first")
     runs = read_sql(
-        "select run_id::text as run_id, created_at from model.sim_runs "
+        "select run_id::text as run_id, created_at, note from model.sim_runs "
         "where season = %s and week = %s",
         (season, week),
     )
+    runs = pl.DataFrame(graded_runs(runs.to_dicts())) if not runs.is_empty() else runs
     if runs.is_empty():
         return skip(season, week, "no sim runs for the week")
     sched = read_sql(
@@ -271,6 +311,20 @@ def build_week(season: int, week: int, *, missing_games_only: bool = False) -> d
         )
         have_ids = {str(r["game_id"]) for r in have.to_dicts() if r.get("game_id")}
         rows = [r for r in rows if str(r["game_id"]) not in have_ids]
+    stored = read_sql(
+        "select run_id::text as run_id, player_id, game_id, "
+        "proj_pass_att::float8 as proj_pass_att, proj_dk_p50::float8 as proj_dk_p50 "
+        "from model.player_proj_actual where season = %s and week = %s",
+        (season, week),
+    )
+    stored_rows = [] if stored.is_empty() else stored.to_dicts()
+    rows = keep_stored_draws(rows, stored_rows)
+    writing = {str(row["game_id"]) for row in rows}
+    for stale in stale_grade_rows(stored_rows, {gid: rid for gid, rid in chosen.items() if gid in writing}):
+        execute(
+            "delete from model.player_proj_actual where run_id = %s::uuid and player_id = %s",
+            (stale["run_id"], stale["player_id"]),
+        )
     n = upsert(pl.DataFrame(rows, infer_schema_length=None), TABLE, KEY) if rows else 0
     return {
         "skipped": False, "reason": None, "season": season, "week": week, "n_rows": n,

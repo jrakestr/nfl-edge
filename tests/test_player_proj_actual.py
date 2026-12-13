@@ -22,6 +22,7 @@ def _proj(pid, pos, mean, run_id="r1", game_id="g1", **summary):
         "stat_summary": {
             "targets": {"mean": summary.get("targets", 0.0)},
             "carries": {"mean": summary.get("carries", 0.0)},
+            "pass_att": {"mean": summary["pass_att"]} if "pass_att" in summary else {},
             "pass_yds": {"mean": summary.get("pass_yds", 0.0)},
             "rush_yds": {"mean": summary.get("rush_yds", 0.0)},
             "rec_yds": {"mean": summary.get("rec_yds", 0.0)},
@@ -49,6 +50,41 @@ def test_build_rows_residual_and_p50():
     assert r["had_opportunity"] is True
     assert r["proj_targets"] == 8.0 and r["actual_targets"] == 10.0
     assert r["proj_rec_yds"] == 70.0 and r["actual_rec_yds"] == 90.0
+
+
+def test_stored_summary_keeps_attempts_after_the_draw_file_is_gone():
+    proj = _proj("a", "QB", 18.0, pass_att=34.5, pass_yds=250.0)
+    rows = P.build_rows(
+        2026, 3, proj=[proj],
+        actuals={"a": {"fpts_dk": 15.0, "had_opportunity": True}},
+        weekly={"a": {"attempts": 30, "passing_yards": 220}},
+        drawstats={},
+    )
+    assert rows[0]["proj_pass_att"] == 34.5
+    assert rows[0]["proj_pass_yds"] == 250.0
+
+
+def test_rebuild_keeps_attempts_already_graded_from_the_draw_file():
+    fresh = P.build_rows(
+        2026, 3, proj=[_proj("a", "QB", 18.0)],
+        actuals={"a": {"fpts_dk": 15.0, "had_opportunity": True}},
+        weekly={"a": {"attempts": 30, "passing_yards": 220}},
+        drawstats={},
+    )
+    kept = P.keep_stored_draws(fresh, [{
+        "run_id": "r1", "player_id": "a", "proj_pass_att": 33.0, "proj_dk_p50": 17.5,
+    }])
+    assert kept[0]["proj_pass_att"] == 33.0
+    assert kept[0]["proj_dk_p50"] == 17.5
+    assert kept[0]["actual_pass_yds"] == 220.0
+
+
+def test_replay_runs_are_not_the_original_forecast():
+    runs = [
+        {"run_id": "live", "note": None},
+        {"run_id": "again", "note": "replay-baseline"},
+    ]
+    assert [row["run_id"] for row in P.graded_runs(runs)] == ["live"]
 
 
 def test_p50_and_attempts_null_when_parquet_pruned():
@@ -115,6 +151,16 @@ def test_game_runs_uses_earliest_run_that_projected_a_post_kickoff_game():
 
 
 # ----------------------------------------------------------------------------- fail closed
+def test_stale_grade_rows_are_the_run_no_longer_chosen_for_that_game():
+    stored = [
+        {"game_id": "g1", "run_id": "old", "player_id": "a"},
+        {"game_id": "g1", "run_id": "new", "player_id": "a"},
+        {"game_id": "g2", "run_id": "keep", "player_id": "b"},
+    ]
+    stale = P.stale_grade_rows(stored, {"g1": "new"})
+    assert [(row["run_id"], row["player_id"]) for row in stale] == [("old", "a")]
+
+
 def test_missing_finals_writes_nothing_and_names_games(monkeypatch):
     monkeypatch.setattr(P, "games_missing_result", lambda s, w: ["2026_04_PIT_CLE", "2026_04_DAL_NYG"])
     monkeypatch.setattr(P, "upsert", lambda *a, **k: pytest.fail("must not write"))

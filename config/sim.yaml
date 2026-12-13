@@ -21,7 +21,8 @@ priors:
   # priors-refine
   shrink_k_qb_att: 400       # QB yards/att: Kish-attempts toward league YPA (8 changed-QB teams out of score)
   qb_factor_clip: [0.8, 1.2] # qb_pass_factor = starter YPA / team lookback YPA, clipped
-  elo_k: 0             # margin Elo; 0 unless 2025 actual-margin MAE beats K=0 by more than 0.15
+  elo_k: 0                  # 2026 holdout: no K, and not the opponent adjustment. Both CIs crossed 0.
+  opponent_adjust: false     # one leave-one-out pass. 2026 margin MAE -0.08; 95% CI crossed 0.
   qb_ppd_elasticity: 0.6     # team off_ppd scales by qb_pass_factor ** elasticity
   qb_att_share_prior: 0.97   # starter share of team pass attempts, shrunk toward this
   shrink_k_qb_share: 6       # Kish start-weeks for qb_att_share
@@ -32,6 +33,10 @@ priors:
   realized_calibration: true    # pass rate, QB carries, target share by position, no-role usage
   calibration_k_team_games: 32  # shrink: weight n / (n + k); one week of games ~ half weight
   calibration_off: [pass_rate]  # OOS wk5 (fit wk1-3): pass_rate made carries worse (MAE 5.69 -> 5.93)
+  # Graded misses (priors/grade_feedback.py). Fit on weeks before the target only.
+  grade_feedback: true
+  grade_feedback_k: 32          # shrink n / (n + k); same weight as calibration_k_team_games
+  grade_feedback_off: [total]       # qb_ypa on: 2026 w2-13 yard CI stayed below 0. total did not. elo_k stays 0.
   role_min_offense_pct: 0.10    # under this offensive snap share in each recent team game: no usage
   role_games: 3
   # External usage shrinkage (priors/external_usage.py), fit as-of on graded weeks < W only.
