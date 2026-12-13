@@ -16,6 +16,7 @@ from ..db import read_sql, upsert
 from . import common
 
 K_GRID = (0.0, 0.05, 0.1, 0.15, 0.2, 0.3)
+HOLD_GRID = (0.0, 0.02, 0.03, 0.05, 0.1, 0.15)
 MAE_BAR = 0.15
 UPDATE_KEY = ["game_id"]
 RATING_KEY = ["team", "season", "week"]
@@ -58,7 +59,11 @@ def plan_week(games: list[dict], ratings: dict[str, float], k: float
         home, away = game["home_team"], game["away_team"]
         r_home = base.get(home, 0.0)
         r_away = base.get(away, 0.0)
-        expected = float(game["mean_spread"]) + (r_home - r_away)
+        run_had_elo = bool(game.get("run_had_elo", False))
+        # A run that already added the rating gap stores that margin. Adding it again
+        # would count the same miss twice.
+        gap = 0.0 if run_had_elo else (r_home - r_away)
+        expected = float(game["mean_spread"]) + gap
         new_home, new_away = apply_update(
             r_home, r_away, float(game["actual_margin"]), expected, k,
         )
@@ -74,6 +79,7 @@ def plan_week(games: list[dict], ratings: dict[str, float], k: float
             "k": float(k),
             "rating_home_before": r_home,
             "rating_away_before": r_away,
+            "run_had_elo": run_had_elo,
         })
         delta[home] += new_home - r_home
         delta[away] += new_away - r_away
@@ -105,6 +111,37 @@ def walk(games: list[dict], k: float, ratings: dict[str, float] | None = None
         for row in week_rows:
             state[row["team"]] = row["rating"]
     return updates, rows, skipped, state
+
+
+def choose_k_holdout(games_fit: list[dict], games_score: list[dict],
+                      grid: tuple[float, ...] = HOLD_GRID, n_boot: int = 2000,
+                      seed: int = 2026) -> dict:
+    """Walk `games_fit`, then score `games_score`. Keep the smallest k whose 2026
+    margin error is lower and whose 95% game-resample interval stays below zero."""
+    from . import grade_feedback
+
+    base = walk(games_score, 0.0, walk(games_fit, 0.0)[3])[0]
+    base_by = {u["game_id"]: abs(u["actual_margin"] - u["expected_margin"]) for u in base}
+    rows = []
+    kept_k = 0.0
+    for k in grid:
+        if k <= 0:
+            continue
+        updates = walk(games_score, k, walk(games_fit, k)[3])[0]
+        diffs = []
+        for u in updates:
+            if u["game_id"] not in base_by:
+                continue
+            diffs.append(abs(u["actual_margin"] - u["expected_margin"]) - base_by[u["game_id"]])
+        mean, lo, hi = grade_feedback.bootstrap_mean_ci(diffs, n_boot=n_boot, seed=seed)
+        kept = grade_feedback.keep_channel(diffs, n_boot=n_boot, seed=seed)
+        rows.append({
+            "k": k, "mae": mae(updates), "mean_diff": mean, "ci_lo": lo, "ci_hi": hi,
+            "kept": kept, "n": len(diffs),
+        })
+        if kept and kept_k == 0.0:
+            kept_k = k
+    return {"k": kept_k, "mae_k0": mae(base), "n": len(base), "rows": rows}
 
 
 def mae(updates: list[dict]) -> float | None:
@@ -168,7 +205,10 @@ def _frame(rows: list[dict]) -> pl.DataFrame:
 def write_rows(updates: list[dict], rows: list[dict]) -> tuple[int, int]:
     n_updates = n_rows = 0
     if updates:
-        frame = _frame(updates).with_columns(
+        frame = _frame(updates)
+        if "run_had_elo" in frame.columns:
+            frame = frame.drop("run_had_elo")
+        frame = frame.with_columns(
             pl.col("actual_margin").cast(pl.Float64),
             pl.col("expected_margin").cast(pl.Float64),
             pl.col("k").cast(pl.Float64),

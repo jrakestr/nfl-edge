@@ -92,6 +92,39 @@ def test_null_score_and_missing_run_are_named_and_not_written():
     }
 
 
+def test_run_that_already_had_elo_does_not_add_the_gap_again():
+    games = [
+        {"game_id": "g1", "season": 2026, "week": 2, "home_team": "LAC", "away_team": "LV",
+         "actual_margin": -12.0, "run_id": "run-1", "mean_spread": 6.0, "run_had_elo": True},
+    ]
+    updates, _ratings, skipped = elo.plan_week(games, {"LV": 1.0, "LAC": 0.0}, k=0.2)
+    assert skipped == []
+    assert updates[0]["expected_margin"] == 6.0
+
+
+def _constant_miss(season: int, weeks: int = 8, margin: float = 14.0) -> list[dict]:
+    return [
+        {"game_id": f"{season}-{week}", "season": season, "week": week,
+         "home_team": "A", "away_team": "B", "actual_margin": margin,
+         "run_id": "r", "mean_spread": 0.0}
+        for week in range(1, weeks + 1)
+    ]
+
+
+def test_holdout_keeps_a_step_size_that_cuts_a_repeated_miss():
+    choice = elo.choose_k_holdout(_constant_miss(2025), _constant_miss(2026), grid=(0.0, 0.2))
+    assert choice["k"] == 0.2
+    assert choice["rows"][0]["kept"] is True
+    assert choice["rows"][0]["ci_hi"] < 0
+
+
+def test_holdout_drops_a_step_size_that_does_not_help():
+    fit = _constant_miss(2025, margin=0.0)
+    score = _constant_miss(2026, margin=0.0)
+    choice = elo.choose_k_holdout(fit, score, grid=(0.0, 0.2))
+    assert choice["k"] == 0.0
+
+
 def test_week_uses_the_rating_from_before_the_games():
     games = [
         {"game_id": "g1", "season": 2026, "week": 2, "home_team": "LAC", "away_team": "LV",
