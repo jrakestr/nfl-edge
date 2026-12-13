@@ -1,20 +1,29 @@
 # Status
 
-## Grade feedback holdout (2026-12-13)
-Fit on the 2025 `elo-qb-rep` backtest (those runs were created after the games; no 2025 sim predates kickoff). Scored 176 pre-kickoff 2026 games, weeks 1–8 and 10–14. Week 9 has scores and no pre-kickoff run, so it is out. Games resampled, 2,000 draws of the game list, seed 2026. A channel stays on only when mean error falls and the 95% interval stays below zero.
+## Weekly projection learning (2026-12-13)
+The 350 restored 2026 Elo ratings stay stored (mean absolute 0.65). They are not applied. `elo_k` is 0. `grade_feedback` still fits every week, then `grade_feedback_off` forces `qb_ypa` and `total` back to 1. `opponent_adjust` stays off. Nothing was zeroed.
 
-| Channel | 2026 error change | 95% interval | Kept |
-|---|---:|---|---|
-| Elo k=0.02 | −0.090 margin MAE (9.874 → 9.784) | −0.316 to +0.150 | no |
-| Elo k=0.03 | −0.078 | −0.386 to +0.248 | no |
-| Elo k=0.05 | +0.008 | −0.417 to +0.454 | no |
-| Elo k=0.10 | +0.385 | −0.230 to +1.007 | no |
-| Elo k=0.15 | +0.824 | +0.094 to +1.570 | no |
-| Opponent-adjusted PPD | −0.083 margin MAE | −0.263 to +0.083 | no |
-| Total factor 0.992 | −0.017 total MAE | −0.067 to +0.035 | no |
-| QB yards/attempt | not scored | 2025 runs stored pass yards and no pass attempts; `player_proj_actual` has no 2025 QB rows | no |
+Paired sims, same seed 2026, 2,000 draws per game. Baseline, Elo, QB yards/attempt, total, and all three. Touchdown totals and quarterback yards matched the receivers on every draw. 2025 weeks 1–18 and 2026 week 1 had no earlier graded attempts and no stored rating, so the learned forecast was the baseline (288 games plus week 1). 2026 weeks 2–13 are the weeks the forecast actually moved. Week 14 has one final and is out. Week 9 was simulated from as-of inputs; it still has no pre-kickoff production run.
 
-`elo_k` stays 0. `opponent_adjust` stays off. `grade_feedback_off` is `qb_ypa` and `total`. The 350 stored 2026 Elo ratings (mean absolute 0.654) were rebuilt to 0 so they match that step size. The next unplayed week was not re-simulated.
+2026 weeks 2–13, 177 games. Negative means the learned forecast was closer. A channel is published only when its own error falls and the 95% game interval stays below zero.
+
+| Channel | What it changes | MAE change | 95% interval | Publish |
+|---|---|---:|---|---|
+| Elo | margin | −0.118 (9.70 → 9.58) | −0.289 to +0.045 | no |
+| Elo | QB yards | +0.771 (64.39 → 65.17) | +0.135 to +1.392 | no, worse |
+| QB yards/attempt | QB yards | −0.402 (64.39 → 63.99) | −1.055 to +0.297 | no |
+| QB yards/attempt | fantasy points | −0.008 (4.342 → 4.334) | −0.014 to −0.001 | cleared, not the yard gate |
+| Total factor | game total | +0.013 (11.05 → 11.06) | −0.033 to +0.058 | no |
+| All three | margin / total / QB yards | −0.121 / +0.012 / +0.170 | intervals cross zero | no |
+| All three | fantasy points | −0.011 | −0.019 to −0.004 | cleared, not published alone |
+
+139 of 177 games had a projected quarterback who also threw. The other 38 stay out of the yard error. Full pool including the unchanged 2025 weeks: Elo margin −0.045 (−0.109 to +0.019, 465 games). Same decision.
+
+Private week 15, not written as a forecast. Learning on moves the slate. Chicago at Buffalo, home margin 3.88 → 2.71 (Chicago's stored rating is +1.93 after beating its kickoff margin). Bo Nix 220.6 → 214.5 pass yards. His graded games were under the projected yards per attempt in weeks 1, 3, 4, 5, 6 and 12, and over in weeks 2, 7 and 8, so the factor is only 0.977. League quarterback factor 0.969. Total factor 0.997.
+
+Blocker: no margin, total, or quarterback-yard interval stayed below zero, and Elo made quarterback yards worse. Live config stays off. Rerun `results.grade_replay.replay_range` after each graded week. Do not rebuild the ratings to zero.
+
+Baseline `nfl-edge backtest` for 2025, 18 weeks, 2,000 draws, channels off: spread MAE 2.26 (pass, bar 3), total MAE 2.72 (pass, bar 4), cover calibration monotone. Sim-vs-result margin MAE 10.15, closing line 9.72. Invariants: touchdown sums, quarterback yards, usage, points, and completion all passed. One mean-plays check failed, 2025 week 16 LV at HOU, mean 61.9 plays against 59.9 expected (gap 2.07, line is 2.0). That is the baseline sim, not a learned channel.
 
 ## Defender–offense correlation (2026-11-01)
 - Every sim now splits each team's sacks, interceptions and fumble recoveries (from the opponent's draws) across its DL/LB/DB, using as-of shares from `raw.defender_weeks` (migration 0053). The split runs on its own rng stream, so offense, DST and kicker draws are unchanged. Defender rows go to `proj_players` and the parquet. Correlations are stored only for each team's top 6 defenders (`players.defender_corr_top`) against non-defenders, which took week 8 from about 7k to about 12k rows per run.
