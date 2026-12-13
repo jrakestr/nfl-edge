@@ -10,14 +10,14 @@ Paired sims, same seed 2026, 2,000 draws per game. Baseline, Elo, QB yards/attem
 | Channel | What it changes | MAE change | 95% interval | Publish |
 |---|---|---:|---|---|
 | Elo | margin | −0.118 (9.70 → 9.58) | −0.289 to +0.045 | no |
-| Elo | QB yards | +0.771 (64.39 → 65.17) | +0.135 to +1.392 | no, worse |
-| QB yards/attempt | QB yards | −0.402 (64.39 → 63.99) | −1.055 to +0.297 | no |
+| Elo | QB yards | +0.751 (64.92 → 65.67) | +0.346 to +1.170 | no, worse |
+| QB yards/attempt | QB yards | −0.453 (64.92 → 64.47) | −0.986 to +0.104 | no |
 | QB yards/attempt | fantasy points | −0.008 (4.342 → 4.334) | −0.014 to −0.001 | cleared, not the yard gate |
 | Total factor | game total | +0.013 (11.05 → 11.06) | −0.033 to +0.058 | no |
-| All three | margin / total / QB yards | −0.121 / +0.012 / +0.170 | intervals cross zero | no |
+| All three | margin / total / QB yards | −0.121 / +0.012 / −0.094 | intervals cross zero | no |
 | All three | fantasy points | −0.011 | −0.019 to −0.004 | cleared, not published alone |
 
-139 of 177 games had a projected quarterback who also threw. The other 38 stay out of the yard error. Full pool including the unchanged 2025 weeks: Elo margin −0.045 (−0.109 to +0.019, 465 games). Same decision.
+Yard error is the mean of each team's most-used passer. 139 of 177 games had one. The other 38 stay out. Full pool including the unchanged 2025 weeks: Elo margin −0.045 (−0.109 to +0.019, 465 games). Same decision.
 
 Private week 15, not written as a forecast. Learning on moves the slate. Chicago at Buffalo, home margin 3.88 → 2.71 (Chicago's stored rating is +1.93 after beating its kickoff margin). Bo Nix 220.6 → 214.5 pass yards. His graded games were under the projected yards per attempt in weeks 1, 3, 4, 5, 6 and 12, and over in weeks 2, 7 and 8, so the factor is only 0.977. League quarterback factor 0.969. Total factor 0.997.
 

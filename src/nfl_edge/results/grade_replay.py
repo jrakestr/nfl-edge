@@ -90,7 +90,12 @@ def score_week(proj_games: pl.DataFrame, proj_players: pl.DataFrame,
 
 
 def _qb_error(projected: list[dict], actual_players: dict[str, dict]) -> float | None:
-    best: tuple[float, float] | None = None
+    """Mean absolute pass-yard error of each team's most-used passer.
+
+    A backup with fewer attempts does not replace his starter, and the other
+    team's starter is not dropped because he threw less.
+    """
+    by_team: dict[str, tuple[float, float]] = {}
     for row in projected:
         if row.get("position") != "QB":
             continue
@@ -99,13 +104,18 @@ def _qb_error(projected: list[dict], actual_players: dict[str, dict]) -> float |
             continue
         if actual.get("pass_yds") is None:
             continue
-        att = float(actual["pass_att"])
         proj = _mean(row.get("stat_summary"), "pass_yds")
         if proj is None:
             continue
-        if best is None or att > best[0]:
-            best = (att, abs(proj - float(actual["pass_yds"])))
-    return None if best is None else best[1]
+        att = float(actual["pass_att"])
+        team = str(row.get("team") or row["player_id"])
+        prev = by_team.get(team)
+        if prev is None or att > prev[0]:
+            by_team[team] = (att, abs(proj - float(actual["pass_yds"])))
+    if not by_team:
+        return None
+    errs = [err for _, err in by_team.values()]
+    return sum(errs) / len(errs)
 
 
 def _fpts_error(projected: list[dict], actual_players: dict[str, dict]) -> float | None:

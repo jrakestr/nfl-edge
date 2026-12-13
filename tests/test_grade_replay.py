@@ -65,6 +65,7 @@ def test_score_week_skips_an_unplayed_game_and_a_quarterback_without_attempts():
     proj_players = pl.DataFrame({
         "game_id": ["g1", "g1"],
         "player_id": ["qb", "wr"],
+        "team": ["H", "H"],
         "position": ["QB", "WR"],
         "stat_summary": [
             {"pass_yds": {"mean": 250.0}, "fpts_ppr": {"mean": 18.0}},
@@ -88,6 +89,30 @@ def test_score_week_skips_an_unplayed_game_and_a_quarterback_without_attempts():
     assert rows[0]["total_err"] == pytest.approx(4.0)
     assert rows[0]["qb_err"] == pytest.approx(50.0)
     assert rows[0]["fpts_err"] == pytest.approx(3.0)
+
+
+def test_both_starting_quarterbacks_enter_the_yard_error():
+    proj_games = pl.DataFrame({"game_id": ["g1"], "mean_spread": [0.0], "mean_total": [44.0]})
+    proj_players = pl.DataFrame({
+        "game_id": ["g1", "g1", "g1"],
+        "player_id": ["home", "backup", "away"],
+        "team": ["H", "H", "A"],
+        "position": ["QB", "QB", "QB"],
+        "stat_summary": [
+            {"pass_yds": {"mean": 250.0}},
+            {"pass_yds": {"mean": 40.0}},
+            {"pass_yds": {"mean": 200.0}},
+        ],
+    })
+    actual_games = pl.DataFrame({"game_id": ["g1"], "margin": [0.0], "total": [44.0]})
+    actual_players = pl.DataFrame({
+        "player_id": ["home", "backup", "away"],
+        "pass_yds": [200.0, 10.0, 190.0],
+        "pass_att": [30.0, 4.0, 28.0],
+        "fpts_ppr": [None, None, None],
+    })
+    rows = R.score_week(proj_games, proj_players, actual_games, actual_players)
+    assert rows[0]["qb_err"] == pytest.approx((50.0 + 10.0) / 2)
 
 
 def test_compare_errors_keeps_a_channel_only_when_every_resample_improved():
