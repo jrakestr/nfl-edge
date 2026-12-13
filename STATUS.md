@@ -3,6 +3,7 @@
 ## Production load speed fix (2026-12-13)
 - Applied partial index `depth_charts_season_dt_idx` (`0057_depth_charts_dt_index.sql`) concurrently on Supabase and rewrote depth-chart snapshot lookups (`web/src/lib/queries/elevated.ts`, `src/nfl_edge/priors/depth.py`) with `ORDER BY d.dt DESC LIMIT 1` + scalar UTC cutoff (`EXPLAIN ANALYZE`: 16.4s / 54,471 buffers → 37.5ms / 50 buffers; `max(dt)` over a join still scanned 886k rows).
 - Kept `split_part` in `slatesForWeek` (`web/src/lib/queries/dfs.ts`) instead of `LIKE`: `EXPLAIN ANALYZE` showed `LIKE` fell back to a 1,169-buffer Seq Scan while `split_part` uses `dk_salaries_slate_year_month_idx` (449 buffers, 33ms), and wrapped `slatesForWeek` + `slateGameInfos` in `cached(..., LINE_TTL)`.
+- Lowered `web/src/lib/db.ts` default session-pooler pool size to `max: 2` with `idle_timeout: 5` (Supabase session pooler caps total clients at 15; `max: 6` caused `EMAXCONNSESSION` under concurrent instances), added auto `prepare: false` / `max: 6` for Supavisor transaction pooler (`:6543`), and skipped drawer/table-only queries (`topPlayersByGame`, `teamInputsForRun`, `trackRecord`) on default plain Edge board renders.
 
 ## Week sync on GitHub (2026-12-10)
 

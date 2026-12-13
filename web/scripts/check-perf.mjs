@@ -21,20 +21,29 @@ const boardBudgetMs = Number(flag("budget-board", "1500"));
 const playersBudgetMs = Number(flag("budget-players", "2000"));
 const warmBudgetMs = Number(flag("budget-warm", "1000"));
 
+function hasStreamError(html) {
+  return (
+    html.includes("__next_error__") ||
+    html.includes("NEXT_HTTP_ERROR") ||
+    html.includes("Application error") ||
+    /:E\{\\"digest\\"/.test(html)
+  );
+}
+
 const ROUTES = [
   {
     name: "Edge board",
     path: `/week/${week}`,
     coldBudgetMs: boardBudgetMs,
     warmBudgetMs,
-    check: (html) => html.includes("data-view="),
+    check: (html) => !hasStreamError(html) && html.includes("data-view"),
   },
   {
     name: "Players",
     path: `/week/${week}/players/dk/main`,
     coldBudgetMs: playersBudgetMs,
     warmBudgetMs,
-    check: (html) => html.includes(`/players/`) || html.includes("Players"),
+    check: (html) => !hasStreamError(html) && (html.includes("/players/") || html.includes("Players")),
   },
 ];
 
