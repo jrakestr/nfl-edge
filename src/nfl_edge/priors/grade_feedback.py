@@ -116,6 +116,30 @@ def _total_ratio(rows: list[dict]) -> tuple[float | None, int]:
     return actual / sim, n
 
 
+def one_player_week(rows: list[dict]) -> list[dict]:
+    """One stored run per player-week. A second run of the same week is not a second game.
+
+    Rows with no `run_id` are left as given. When both stored runs carry `graded_at`,
+    the later grade is the run now chosen for that week. Otherwise the first stands.
+    """
+    best: dict[tuple, dict] = {}
+    plain: list[dict] = []
+    for row in rows:
+        player_id = row.get("player_id")
+        if not row.get("run_id") or not player_id or row.get("season") is None or row.get("week") is None:
+            plain.append(row)
+            continue
+        key = (int(row["season"]), int(row["week"]), str(player_id))
+        prev = best.get(key)
+        if prev is None:
+            best[key] = row
+            continue
+        new_at, old_at = row.get("graded_at"), prev.get("graded_at")
+        if new_at is not None and old_at is not None and new_at > old_at:
+            best[key] = row
+    return plain + list(best.values())
+
+
 def fit(qb_rows: list[dict], total_rows: list[dict], season: int, week: int,
         k: float = 32.0, pool_k: float = 8.0) -> dict:
     """Factors from graded rows strictly before (season, week). Empty -> 1.
@@ -123,9 +147,9 @@ def fit(qb_rows: list[dict], total_rows: list[dict], season: int, week: int,
     The league factor is the direction of actual minus projected, weighted by how
     consistently that miss repeats. A quarterback with few graded games is pulled
     toward that league ratio before the same trust weight is applied. The total
-    factor does not use the margin.
+    factor does not use the margin. Two grades of the same player-week count once.
     """
-    qb_prior = [row for row in qb_rows if _before(row, season, week)]
+    qb_prior = one_player_week([row for row in qb_rows if _before(row, season, week)])
     total_prior = [row for row in total_rows if _before(row, season, week)]
     raw_q, _n_q = _qb_ratio(qb_prior)
     league = _factor(raw_q, _yard_errors(qb_prior), k)
@@ -218,7 +242,7 @@ def load_qb(season: int, week: int) -> list[dict]:
     """Quarterback passing rows from graded weeks before (season, week)."""
     return read_sql(
         """
-        select season, week, player_id,
+        select season, week, player_id, run_id::text as run_id, graded_at,
                proj_pass_yds::float8 as proj_pass_yds,
                proj_pass_att::float8 as proj_pass_att,
                actual_pass_yds::float8 as actual_pass_yds,

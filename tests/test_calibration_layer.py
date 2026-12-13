@@ -195,6 +195,21 @@ def test_split_misses_get_no_trust_and_a_small_sample_stays_near_the_league():
     assert fitted["qb_factors"]["other"] < fitted["qb_factors"]["new"] < 1.0
 
 
+def test_two_runs_of_the_same_week_count_as_one_miss():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    old = {
+        **_qb_grade(2026, 1, 240.0, 30.0, 180.0, 30.0, player_id="qb"),
+        "run_id": "old", "graded_at": datetime(2026, 9, 8, tzinfo=et),
+    }
+    new = {
+        **_qb_grade(2026, 1, 240.0, 30.0, 210.0, 30.0, player_id="qb"),
+        "run_id": "new", "graded_at": datetime(2026, 9, 9, tzinfo=et),
+    }
+    assert GF.fit([old, new], [], 2026, 2) == GF.fit([new], [], 2026, 2)
+
+
 def test_prior_season_week_18_is_not_a_graded_miss():
     rested = [_qb_grade(2025, 18, 100.0, 20.0, 10.0, 20.0) for _ in range(40)]
     played = [_qb_grade(2025, 10, 200.0, 30.0, 160.0, 30.0) for _ in range(40)]

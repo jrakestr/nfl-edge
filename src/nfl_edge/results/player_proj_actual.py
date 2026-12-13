@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 
 from ..config import ROOT
-from ..db import read_sql, upsert
+from ..db import execute, read_sql, upsert
 from ..rebuild import games_missing_result
 from .grade import kickoff_at, run_for_kickoff
 
@@ -215,6 +215,18 @@ def graded_runs(runs: list[dict]) -> list[dict]:
     return [row for row in runs if not str(row.get("note") or "").startswith("replay")]
 
 
+def stale_grade_rows(stored: list[dict], chosen: dict[str, str]) -> list[dict]:
+    """Rows whose game is being graded from a different run. Those are not a second week."""
+    stale = []
+    for row in stored:
+        game_id = str(row.get("game_id") or "")
+        run_id = chosen.get(game_id)
+        if run_id is None or str(row.get("run_id")) == str(run_id):
+            continue
+        stale.append(row)
+    return stale
+
+
 def keep_stored_draws(rows: list[dict], stored: list[dict]) -> list[dict]:
     """A rebuild with no draw file must not wipe attempts or DK p50 already graded."""
     prior = {
@@ -300,12 +312,19 @@ def build_week(season: int, week: int, *, missing_games_only: bool = False) -> d
         have_ids = {str(r["game_id"]) for r in have.to_dicts() if r.get("game_id")}
         rows = [r for r in rows if str(r["game_id"]) not in have_ids]
     stored = read_sql(
-        "select run_id::text as run_id, player_id, "
+        "select run_id::text as run_id, player_id, game_id, "
         "proj_pass_att::float8 as proj_pass_att, proj_dk_p50::float8 as proj_dk_p50 "
         "from model.player_proj_actual where season = %s and week = %s",
         (season, week),
     )
-    rows = keep_stored_draws(rows, [] if stored.is_empty() else stored.to_dicts())
+    stored_rows = [] if stored.is_empty() else stored.to_dicts()
+    rows = keep_stored_draws(rows, stored_rows)
+    writing = {str(row["game_id"]) for row in rows}
+    for stale in stale_grade_rows(stored_rows, {gid: rid for gid, rid in chosen.items() if gid in writing}):
+        execute(
+            "delete from model.player_proj_actual where run_id = %s::uuid and player_id = %s",
+            (stale["run_id"], stale["player_id"]),
+        )
     n = upsert(pl.DataFrame(rows, infer_schema_length=None), TABLE, KEY) if rows else 0
     return {
         "skipped": False, "reason": None, "season": season, "week": week, "n_rows": n,

@@ -151,6 +151,16 @@ def test_game_runs_uses_earliest_run_that_projected_a_post_kickoff_game():
 
 
 # ----------------------------------------------------------------------------- fail closed
+def test_stale_grade_rows_are_the_run_no_longer_chosen_for_that_game():
+    stored = [
+        {"game_id": "g1", "run_id": "old", "player_id": "a"},
+        {"game_id": "g1", "run_id": "new", "player_id": "a"},
+        {"game_id": "g2", "run_id": "keep", "player_id": "b"},
+    ]
+    stale = P.stale_grade_rows(stored, {"g1": "new"})
+    assert [(row["run_id"], row["player_id"]) for row in stale] == [("old", "a")]
+
+
 def test_missing_finals_writes_nothing_and_names_games(monkeypatch):
     monkeypatch.setattr(P, "games_missing_result", lambda s, w: ["2026_04_PIT_CLE", "2026_04_DAL_NYG"])
     monkeypatch.setattr(P, "upsert", lambda *a, **k: pytest.fail("must not write"))
