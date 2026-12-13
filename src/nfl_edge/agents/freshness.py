@@ -60,10 +60,10 @@ def check_freshness(
     records a pull that was just attempted. Age equal to the threshold is fresh.
     """
     game_day = is_game_day(now, kickoffs)
-    by_kind = {s.kind: s for s in snapshots}
     flags: list[StaleFlag] = []
     for kind in GATED_KINDS:
-        snap = by_kind.get(kind)
+        matches = [s for s in snapshots if s.kind == kind]
+        snap = matches[0] if len(matches) == 1 else None
         threshold = _threshold(kind, game_day)
         fetched = None if snap is None else snap.fetched_at
         if fetched is None:
@@ -71,7 +71,7 @@ def check_freshness(
             stale = True
         else:
             age = (now - fetched).total_seconds() / 60.0
-            stale = age > threshold
+            stale = age < 0 or age > threshold
         if not stale:
             continue
         flags.append(StaleFlag(

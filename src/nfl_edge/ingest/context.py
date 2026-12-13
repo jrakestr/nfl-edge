@@ -43,6 +43,36 @@ def build_depth_charts(df: pl.DataFrame, season: int) -> pl.DataFrame:
     return out.select(DEPTH_COLS).filter(pl.col("club_code").is_not_null())
 
 
+def latest_depth_snapshot(season: int) -> pl.DataFrame:
+    """Only a complete, dated nflverse publication can advance the card clock."""
+    charts = build_depth_charts(nfl.load_depth_charts([season]), season)
+    latest = charts.filter(pl.col("dt") == pl.col("dt").max())
+    if latest["club_code"].n_unique() != 32 or latest["dt"].null_count():
+        raise ValueError("latest depth snapshot missing a timestamp or team")
+    return latest
+
+
+DEPTH_APPEND = """
+insert into raw.depth_charts
+    (season, week, club_code, gsis_id, position, depth_position, depth_team, full_name, dt)
+select season, week, club_code, gsis_id, position, depth_position, depth_team, full_name, dt
+from jsonb_populate_recordset(null::raw.depth_charts, %s::jsonb) d
+where d.dt > coalesce(
+    (select max(coalesce(dt, ingested_at)) from raw.depth_charts where season = %s),
+    '-infinity'::timestamptz)
+"""
+
+
+def refresh_depth(season: int) -> int:
+    """Append once, without replacing historical charts or re-dating an old pull."""
+    from ..db import conn
+
+    snapshot = latest_depth_snapshot(season)
+    with conn() as c:
+        c.execute("select pg_advisory_xact_lock(27154, %s)", (season,))
+        return c.execute(DEPTH_APPEND, (snapshot.write_json(), season)).rowcount
+
+
 def build_snap_counts(df: pl.DataFrame) -> pl.DataFrame:
     return (
         df.select(SNAP_COLS)

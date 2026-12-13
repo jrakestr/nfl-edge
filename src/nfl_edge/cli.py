@@ -159,6 +159,14 @@ def ingest(
         typer.echo(f"{name}: {mod.run([season], week=week)}")
 
 
+@ingest_app.command("depth-charts")
+def ingest_depth_charts(season: int = typer.Option(2026)):
+    """Append the latest complete nflverse depth chart without replacing history."""
+    from .ingest.context import refresh_depth
+
+    typer.echo(f"depth chart: {refresh_depth(season)} new rows")
+
+
 @ingest_app.command("odds-api")
 def ingest_odds_api(
     markets: str = typer.Option("h2h,spreads,totals", help="Comma-separated Odds API markets"),
