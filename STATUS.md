@@ -1,5 +1,21 @@
 # Status
 
+## Grade feedback holdout (2026-12-13)
+Fit on the 2025 `elo-qb-rep` backtest (those runs were created after the games; no 2025 sim predates kickoff). Scored 176 pre-kickoff 2026 games, weeks 1–8 and 10–14. Week 9 has scores and no pre-kickoff run, so it is out. Games resampled, 2,000 draws of the game list, seed 2026. A channel stays on only when mean error falls and the 95% interval stays below zero.
+
+| Channel | 2026 error change | 95% interval | Kept |
+|---|---:|---|---|
+| Elo k=0.02 | −0.090 margin MAE (9.874 → 9.784) | −0.316 to +0.150 | no |
+| Elo k=0.03 | −0.078 | −0.386 to +0.248 | no |
+| Elo k=0.05 | +0.008 | −0.417 to +0.454 | no |
+| Elo k=0.10 | +0.385 | −0.230 to +1.007 | no |
+| Elo k=0.15 | +0.824 | +0.094 to +1.570 | no |
+| Opponent-adjusted PPD | −0.083 margin MAE | −0.263 to +0.083 | no |
+| Total factor 0.992 | −0.017 total MAE | −0.067 to +0.035 | no |
+| QB yards/attempt | not scored | 2025 runs stored pass yards and no pass attempts; `player_proj_actual` has no 2025 QB rows | no |
+
+`elo_k` stays 0. `opponent_adjust` stays off. `grade_feedback_off` is `qb_ypa` and `total`. The 350 stored 2026 Elo ratings (mean absolute 0.654) were rebuilt to 0 so they match that step size. The next unplayed week was not re-simulated.
+
 ## Defender–offense correlation (2026-11-01)
 - Every sim now splits each team's sacks, interceptions and fumble recoveries (from the opponent's draws) across its DL/LB/DB, using as-of shares from `raw.defender_weeks` (migration 0053). The split runs on its own rng stream, so offense, DST and kicker draws are unchanged. Defender rows go to `proj_players` and the parquet. Correlations are stored only for each team's top 6 defenders (`players.defender_corr_top`) against non-defenders, which took week 8 from about 7k to about 12k rows per run.
 - Defenders are excluded from props, `players_complete`, player proj-vs-actual, research context, rebuild counts, the Players list and the edge-board drawer. The DFS pool needs a DK salary, so defenders never enter it. Pills show DL/LB/DB on the DST color, and the correlation strip now takes position from the sim row.
