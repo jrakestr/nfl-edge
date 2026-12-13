@@ -186,6 +186,16 @@ export function LineupReview({
     () => lineups.filter((l) => (l.construction ?? "mass") === method),
     [lineups, method],
   );
+  const allSelected =
+    visible.length > 0 && visible.every((l) => selected.has(l.lineup_id));
+
+  function toggleSelectAll() {
+    if (allSelected) {
+      setSelected(new Set());
+    } else {
+      setSelected(new Set(visible.map((l) => l.lineup_id)));
+    }
+  }
 
   const sorted = useMemo(() => {
     const copy = [...visible];
@@ -264,10 +274,19 @@ export function LineupReview({
             <Button
               type="button"
               size="sm"
+              variant="outline"
+              disabled={visible.length === 0 || busy}
+              onClick={toggleSelectAll}
+            >
+              {allSelected ? "Deselect all" : "Select all"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
               disabled={!runId || selected.size === 0 || busy}
               onClick={onExport}
             >
-              Export selected
+              {selected.size > 0 ? `Export selected (${selected.size})` : "Export selected"}
             </Button>
           </div>
         </div>

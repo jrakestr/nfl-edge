@@ -273,6 +273,32 @@ describe("LineupReview with data", () => {
     expect(screen.getByLabelText("Jahmyr Gibbs exposure")).toBeInTheDocument();
   });
 
+  it("selects and deselects all visible lineups for export", () => {
+    const second: DfsLineup = { ...SAMPLE, lineup_id: "35" };
+    const cash: DfsLineup = { ...SAMPLE, lineup_id: "c1", construction: "cash" };
+    render(
+      <LineupReview
+        week="1"
+        site="dk"
+        slate="main"
+        runId="bda9aaf4-032b-4380-ab3a-6634696525eb"
+        slateId="2026_01_main"
+        lineups={[SAMPLE, second, cash]}
+        teams={TEAMS}
+      />,
+    );
+    const selectAll = screen.getByRole("button", { name: "Select all" });
+    expect(selectAll).toBeEnabled();
+    fireEvent.click(selectAll);
+    expect(screen.getByRole("button", { name: "Deselect all" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export selected (2)" })).toBeEnabled();
+    expect(screen.getByLabelText("Select lineup 34")).toBeChecked();
+    expect(screen.getByLabelText("Select lineup 35")).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Deselect all" }));
+    expect(screen.getByRole("button", { name: "Select all" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export selected" })).toBeDisabled();
+  });
+
   it("hides pre-migration exposure that has no own_field_sim", () => {
     render(
       <LineupReview
