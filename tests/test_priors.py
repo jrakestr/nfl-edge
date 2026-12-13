@@ -317,6 +317,41 @@ def test_small_sample_backup_on_a_weak_passing_team_is_not_an_upgrade():
     q = qb.build(_qb_weeks(ypa_starter=6.0, ypa_league=8.0), st, fb, 2025, 9, UCFG).row(0, named=True)
     assert q["qb_id"] == "mop"
     assert q["qb_pass_factor"] <= 1.02
+    q_rep = qb.build(
+        _qb_weeks(ypa_starter=6.0, ypa_league=8.0), st, fb, 2025, 9,
+        {**UCFG, "qb_replacement_factor": 0.90},
+    ).row(0, named=True)
+    assert q_rep["qb_pass_factor"] <= 1.02
+
+
+def test_backup_qb_replacing_strong_starter_gets_downgraded_with_replacement_baseline():
+    cfg = {**UCFG, "qb_replacement_factor": 0.90}
+    st_new = pl.DataFrame({"team": ["T"], "qb_id": ["newguy"]})
+    st_mop = pl.DataFrame({"team": ["T"], "qb_id": ["mop"]})
+    fb = pl.DataFrame({"team": ["T"], "player_id": ["star"]})
+    q0 = qb.build(_qb_weeks(ypa_starter=8.0, ypa_league=7.0), st_new, fb, 2025, 9, cfg).row(0, named=True)
+    qm = qb.build(_qb_weeks(ypa_starter=8.0, ypa_league=7.0), st_mop, fb, 2025, 9, cfg).row(0, named=True)
+    assert q0["qb_pass_factor"] < 0.90
+    assert qm["qb_pass_factor"] < 0.90
+
+
+def test_recency_weighted_lookback_recognizes_current_season_starter_as_incumbent():
+    # Former QB threw 500 attempts two seasons ago; current starter threw 300 attempts this season.
+    rows = []
+    for w in range(1, 18):
+        rows.append((2024, w, "old_qb", "T", 30.0, 210.0, 30.0, 210.0))
+        rows.append((2024, w, "avg", "U", 30.0, 210.0, 30.0, 210.0))
+    for w in range(1, 11):
+        rows.append((2026, w, "cur_qb", "T", 30.0, 240.0, 30.0, 240.0))
+        rows.append((2026, w, "avg", "U", 30.0, 210.0, 30.0, 210.0))
+    df = pl.DataFrame(rows, orient="row", schema=[
+        "season", "week", "player_id", "team", "attempts", "pass_yds", "team_attempts", "team_pass_yds",
+    ])
+    st = pl.DataFrame({"team": ["T"], "qb_id": ["cur_qb"]})
+    fb = pl.DataFrame({"team": ["T"], "player_id": ["cur_qb"]})
+    q = qb.build(df, st, fb, 2026, 11, {**UCFG, "qb_replacement_factor": 0.90}).row(0, named=True)
+    assert q["qb_lookback_id"] == "cur_qb"
+    assert q["qb_pass_factor"] >= 0.99
 
 
 def test_ruled_out_announced_starter_is_replaced_by_the_fallback_qb():

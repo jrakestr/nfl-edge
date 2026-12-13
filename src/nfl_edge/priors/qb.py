@@ -98,8 +98,11 @@ def build(qb_weeks: pl.DataFrame, starters: pl.DataFrame, fallback_qb1: pl.DataF
     ).select(["player_id", "_ypa", "n_eff_att", "qb_att_share", "n_att"])
 
     lookback = (
-        g.group_by(["team", "player_id"]).agg(pl.col("attempts").sum().alias("qb_lookback_att"))
-        .sort(["team", "qb_lookback_att"], descending=[False, True])
+        g.group_by(["team", "player_id"]).agg(
+            pl.col("attempts").sum().alias("qb_lookback_att"),
+            (pl.col("w") * pl.col("attempts")).sum().alias("_w_att"),
+        )
+        .sort(["team", "_w_att"], descending=[False, True])
         .group_by("team", maintain_order=True)
         .agg(
             pl.col("player_id").first().alias("qb_lookback_id"),
@@ -124,7 +127,18 @@ def build(qb_weeks: pl.DataFrame, starters: pl.DataFrame, fallback_qb1: pl.DataF
             forced_teams = fallback_qb1.filter(pl.col("player_id").is_in(list(active_qbs)))["team"].to_list()
             if forced_teams:
                 starters = starters.filter(~pl.col("team").is_in(forced_teams))
+    rep_factor = c.get("qb_replacement_factor")
+    rep_ypa = None if rep_factor is None else league_ypa * float(rep_factor)
     teams = pl.concat([starters.select(["team"]), fallback_qb1.select(["team"])]).unique()
+    target_expr = (
+        pl.when(
+            pl.col("qb_lookback_id").is_not_null()
+            & (pl.col("qb_id") != pl.col("qb_lookback_id"))
+        )
+        .then(pl.min_horizontal(pl.col("team_ypa"), pl.lit(rep_ypa)))
+        .otherwise(pl.col("team_ypa"))
+        if rep_ypa is not None else pl.col("team_ypa")
+    )
     out = (
         teams.join(starters, on="team", how="left")
         .join(fallback_qb1.rename({"player_id": "fallback"}), on="team", how="left")
@@ -135,26 +149,24 @@ def build(qb_weeks: pl.DataFrame, starters: pl.DataFrame, fallback_qb1: pl.DataF
         .join(team, on="team", how="left")
         .join(lookback, on="team", how="left")
         .with_columns(pl.col("team_ypa").fill_null(league_ypa))
-        # Replacement-QB target is the incumbent's team YPA (model.md), not the league: a starter
-        # with little history is assumed to pass like the team did, so a backup is never an upgrade
-        # just because the team passed below league average.
+        # Replacement QBs (different from the team's recency-weighted lookback starter) shrink
+        # toward a league-replacement baseline capped at team_ypa so a backup on a weak passing
+        # team is never upgraded, while a backup replacing a strong starter gets a real downgrade.
+        .with_columns(target_expr.alias("_target_ypa"))
         .with_columns(
             pl.when(pl.col("_ypa").is_null())
-            .then(pl.col("team_ypa"))
+            .then(pl.col("_target_ypa"))
             .otherwise(common.shrink(pl.col("_ypa"), pl.col("n_eff_att").fill_null(0.0),
-                                     pl.col("team_ypa"), float(c["shrink_k_qb_att"])))
+                                     pl.col("_target_ypa"), float(c["shrink_k_qb_att"])))
             .alias("qb_ypa")
         )
-        .drop(["_ypa", "n_eff_att"])
+        .drop(["_ypa", "n_eff_att", "_target_ypa"])
         .with_columns(
             pl.col("qb_att_share").fill_null(float(c["qb_att_share_prior"])),
             pl.col("n_att").fill_null(0.0),
         )
         .with_columns(
-            pl.when(pl.col("n_att") == 0)
-            .then(pl.lit(1.0))
-            .otherwise((pl.col("qb_ypa") / pl.col("team_ypa")).clip(lo, hi))
-            .alias("qb_pass_factor")
+            (pl.col("qb_ypa") / pl.col("team_ypa")).clip(lo, hi).alias("qb_pass_factor")
         )
         .select(["team", "qb_id", "qb_ypa", "team_ypa", "qb_pass_factor", "qb_att_share",
                  "n_att", "qb_lookback_id", "qb_lookback_att"])
