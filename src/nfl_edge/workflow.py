@@ -443,13 +443,25 @@ def _week_sync(ctx: Context, run: Runner) -> str | None:
 def _stale_board(ctx: Context, run: Runner) -> bool:
     """True when the real CLI must not price lines or write lineups.
 
-    Tests pass another runner, so they still record the lines call. The orchestrator
-    applies the same rule before it asks for the lines and DFS phases.
+    Revalidates stale inputs once (the sim step can exceed game-day limits), then
+    re-checks and withholds if any kind stays stale. Tests pass another runner, so
+    they still record the lines call.
     """
     if run is not run_cli:
         return False
     from .agents.freshness import enforce
 
+    blocked = [f for f in enforce(ctx.season, ctx.week) if f.action == "blocked"]
+    if not blocked:
+        return False
+    pulls = {
+        "depth_chart": ["ingest", "depth-charts", "--season", str(ctx.season)],
+        "injuries": ["ingest", "fantasypros-status", *ctx.sw()],
+        "odds": ["ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us"],
+    }
+    for flag in blocked:
+        if flag.kind in pulls:
+            _soft(run, pulls[flag.kind])
     blocked = [f for f in enforce(ctx.season, ctx.week) if f.action == "blocked"]
     if not blocked:
         return False

@@ -297,6 +297,21 @@ def test_week_sync_withholds_lines_when_the_cli_sees_stale_inputs(slates, sim_db
     assert not any(c[0] in ("lines", "props", "dfs") for c in run.calls)
 
 
+def test_week_sync_revalidates_stale_odds_once_before_withholding(slates, sim_db, monkeypatch):
+    from nfl_edge.agents.contracts import StaleFlag
+
+    run = SyncRunner()
+    monkeypatch.setattr(W, "run_cli", run)
+    checks = iter([
+        [StaleFlag(dataset_id="odds", kind="odds", age_min=12, threshold_min=10, action="blocked")],
+        [],
+    ])
+    monkeypatch.setattr("nfl_edge.agents.freshness.enforce", lambda season, week: next(checks))
+    W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
+    assert sum(1 for c in run.calls if c[:2] == ["ingest", "odds-api"]) == 2
+    assert any(c[0] == "lines" for c in run.calls)
+
+
 def test_week_sync_prices_the_board_without_a_sim_when_nothing_changed(slates, sim_db):
     run = SyncRunner()
     W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
