@@ -309,6 +309,7 @@ def test_week_sync_revalidates_stale_odds_once_before_withholding(slates, sim_db
     monkeypatch.setattr("nfl_edge.agents.freshness.enforce", lambda season, week: next(checks))
     W.run_phase("week-sync", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
     assert sum(1 for c in run.calls if c[:2] == ["ingest", "odds-api"]) == 2
+    assert any(c[:2] == ["ingest", "odds-api"] and "--force" in c for c in run.calls)
     assert any(c[0] == "lines" for c in run.calls)
 
 

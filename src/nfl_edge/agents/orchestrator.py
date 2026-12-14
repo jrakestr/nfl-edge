@@ -50,7 +50,8 @@ def _research(runner: Runner, season: int, week: int, retry: list[StaleFlag] | N
     pulls = {
         "depth_chart": ["ingest", "depth-charts", "--season", str(season)],
         "injuries": ["ingest", "fantasypros-status", *sw],
-        "odds": ["ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us"],
+        "odds": ["ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us",
+                 *(["--force"] if retry is not None else [])],
     }
     for kind, args in pulls.items():
         if retry is not None and kind not in {f.kind for f in retry}:

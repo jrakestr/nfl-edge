@@ -457,7 +457,8 @@ def _stale_board(ctx: Context, run: Runner) -> bool:
     pulls = {
         "depth_chart": ["ingest", "depth-charts", "--season", str(ctx.season)],
         "injuries": ["ingest", "fantasypros-status", *ctx.sw()],
-        "odds": ["ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us"],
+        "odds": ["ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us",
+                 "--force"],
     }
     for flag in blocked:
         if flag.kind in pulls:
