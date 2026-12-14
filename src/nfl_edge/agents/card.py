@@ -95,6 +95,9 @@ def build_items(
         ref = _bet_key(bet)
         payload = {
             "market_type": bet["market_type"],
+            "market_line_id": bet.get("market_line_id"),
+            "kickoff": bet.get("kickoff"),
+            "captured_at": bet.get("captured_at"),
             "side": bet["side"],
             "line": bet.get("line"),
             "price": bet.get("price"),
@@ -115,6 +118,7 @@ def build_items(
             decision = debates.get(ref) or debates.get(bet.get("game_id") or "")
             if decision:
                 basis["debate_id"] = decision.get("debate_id")
+                reason = decision.get("reason")
                 if decision.get("status") == "needs_human":
                     status, reason = "needs_human", decision.get("reason") or "debate tied"
                 elif decision.get("status") == "withheld":
@@ -127,7 +131,7 @@ def build_items(
             "payload": payload,
             "basis": basis,
             "reason": reason,
-            "confidence": bet.get("confidence"),
+            "confidence": (debates.get(ref) or {}).get("confidence", bet.get("confidence")),
             "run_id": run_id,
         })
 
@@ -137,30 +141,39 @@ def build_items(
         ids = [str(d) for d in (lineup.get("dk_ids") or [])]
         payload = {
             "dk_ids": ids,
+            "player_ids": lineup.get("player_ids") or [],
+            "kickoff": lineup.get("kickoff"),
+            "sim_roi": lineup.get("sim_roi"),
+            "sim_win_pct": lineup.get("sim_win_pct"),
             "slots": lineup.get("slots") or [],
             "salary_used": lineup.get("salary_used"),
             "proj_fpts": lineup.get("proj_fpts"),
             "names": lineup.get("names") or [],
         }
-        basis = {"run_id": run_id, "debate_id": None}
+        decision = debates.get(ref) or {}
+        basis = {"run_id": run_id, "debate_id": decision.get("debate_id"),
+                 "evidence": lineup.get("evidence") or {}}
         status, reason = "published", None
         if stale:
             status, reason = "withheld", stale_reason or "stale inputs"
+        elif lineup.get("blocked"):
+            status, reason = "withheld", lineup["blocked"]
         elif veto_ids.intersection(ids) or veto_ids.intersection(set(lineup.get("player_ids") or [])):
             status, reason = "withheld", "lineup includes a vetoed player"
+        elif not slate:
+            status, reason = "withheld", "missing salary slate"
         else:
             problems = validate_lineup(
                 {"dk_ids": ids, "slots": lineup.get("slots") or [],
                  "salary_used": lineup.get("salary_used")},
                 slate,
                 lineup.get("slate_type") or "classic",
-            ) if slate else []
+            )
             if problems:
                 status, reason = "withheld", "; ".join(problems)
             else:
-                decision = debates.get(ref)
                 if decision:
-                    basis["debate_id"] = decision.get("debate_id")
+                    reason = decision.get("reason")
                     if decision.get("status") == "needs_human":
                         status, reason = "needs_human", decision.get("reason") or "lineup cut is tied"
                     elif decision.get("status") == "withheld":
@@ -174,7 +187,7 @@ def build_items(
             "payload": payload,
             "basis": basis,
             "reason": reason,
-            "confidence": lineup.get("confidence"),
+            "confidence": decision.get("confidence", lineup.get("confidence")),
             "run_id": run_id,
         })
     return items
@@ -197,6 +210,10 @@ def upload_rows(items: list[dict], slate_rows: list[dict]) -> list[list[str]]:
 
 
 def write_upload_csv(path: Path, items: list[dict], slate_rows: list[dict], *, showdown: bool = False) -> int:
+    from ..dfs.validate import assert_valid
+
+    assert_valid([i["payload"] for i in items if i["kind"] == "lineup" and i["status"] == "published"],
+                 slate_rows, "showdown" if showdown else "classic")
     header = ["CPT", "FLEX", "FLEX", "FLEX", "FLEX", "FLEX"] if showdown else [
         "QB", "RB", "RB", "WR", "WR", "WR", "TE", "FLEX", "DST"]
     body = upload_rows(items, slate_rows)
@@ -232,109 +249,199 @@ def diff_flips(previous: list[dict], current: list[dict]) -> list[dict]:
     return events
 
 
-def grade_bets(card_rows: list[dict], result_rows: list[dict]) -> list[dict]:
-    """Match published bets to model.results (last snapshot). Lineups take actual_fpts when given."""
-    index = {}
+def grade_bets(card_rows: list[dict], result_rows: list[dict], *, ungated: bool = False) -> list[dict]:
+    """Match exactly one result per quoted bet. A push is a settled, zero-P&L row."""
+    statuses = {"published", "withheld", "needs_human"} if ungated else {"published"}
+    index: dict[tuple, list[dict]] = {}
     for row in result_rows:
-        if row.get("is_last_snapshot") is False:
+        if row.get("predated_kickoff") is not True:
             continue
-        key = (row.get("ref_id") or row.get("game_id"), row.get("market_type"), row.get("side"))
-        index[key] = row
+        key = (row.get("run_id"), row.get("market_line_id"), row.get("ref_id"),
+               row.get("market_type"), row.get("side"))
+        index.setdefault(key, []).append(row)
     graded = []
     for item in card_rows:
-        if item.get("status") not in ("published", "superseded"):
+        if item.get("kind") != "bet" or item.get("status") not in statuses:
             continue
         payload = item.get("payload") or {}
-        if item.get("kind") == "bet":
-            hit = index.get((item.get("game_id"), payload.get("market_type"), payload.get("side")))
-            if hit is None:
-                continue
-            graded.append({
-                "id": item.get("id"),
-                "ref_key": item.get("ref_key"),
-                "outcome": hit.get("outcome"),
-                "pnl": hit.get("pnl"),
-                "clv_points": hit.get("clv_points"),
-                "actual_fpts": None,
-            })
-        elif item.get("kind") == "lineup" and item.get("actual_fpts") is not None:
-            graded.append({
-                "id": item.get("id"),
-                "ref_key": item.get("ref_key"),
-                "outcome": None,
-                "pnl": None,
-                "clv_points": None,
-                "actual_fpts": item.get("actual_fpts"),
-            })
+        ref = item["ref_key"]
+        key = (item.get("run_id"), payload.get("market_line_id"), item.get("game_id"),
+               payload.get("market_type"), payload.get("side"))
+        if not all(key):
+            raise RuntimeError(f"{ref}: missing run_id, market_line_id, game, market or side")
+        hits = index.get(key, [])
+        if len(hits) != 1:
+            raise RuntimeError(f"{ref}: missing or ambiguous original result for {key}")
+        hit = hits[0]
+        # The card displays the selected team's handicap; results use home margin.
+        line = hit.get("line")
+        if line is not None and hit["market_type"] == "spread" and hit["side"] == "home":
+            line = -line
+        if (line is None or line != payload.get("line") or not hit.get("price")
+                or hit["price"] != payload.get("price")):
+            raise RuntimeError(f"{ref}: line or price does not match the original bet")
+        if (hit.get("pnl") is None or "outcome" not in hit or hit["outcome"] not in (0, 1, None)
+                or (hit["outcome"] is None) != (hit["pnl"] == 0)):
+            raise RuntimeError(f"{ref}: missing or inconsistent settlement")
+        if payload.get("stake_flat") != FLAT_STAKE or payload.get("stake_kelly") is None:
+            raise RuntimeError(f"{ref}: missing or invalid flat/quarter-Kelly stake")
+        kelly = float(payload["stake_kelly"])  # already quartered in market.edge
+        if not 0 <= kelly <= 1:
+            raise RuntimeError(f"{ref}: invalid quarter-Kelly stake")
+        graded.append({
+            "id": item["id"], "ref_key": ref, "outcome": hit["outcome"],
+            "pnl": float(hit["pnl"]), "stake_kelly": kelly, "pnl_kelly": kelly * float(hit["pnl"]),
+            "clv_points": hit.get("clv_points"), "actual_fpts": None,
+        })
     return graded
 
 
-def grade_week(season: int, week: int, baseline_pnl: list[float] | None = None) -> dict[str, Any]:
-    """Fill graded columns on this week's published card and return the side-by-side record."""
-    from ..db import execute, read_sql
+def _before_kickoff(item: dict, game: dict | None) -> bool:
+    from datetime import datetime
+
+    from ..results.grade import kickoff_at
+
+    if not game or not game.get("gameday") or (
+        not game.get("gametime") and game.get("location") != "Neutral"
+    ):
+        raise RuntimeError(f"{item['ref_key']}: missing kickoff")
+    kickoff = kickoff_at(game["gameday"], game.get("gametime"), game.get("location"))
+    frozen = item["payload"].get("kickoff")
+    if frozen:
+        # The slate may have locked earlier than this individual slot's game.
+        cutoff = datetime.fromisoformat(frozen) if isinstance(frozen, str) else frozen
+        if not cutoff.tzinfo:
+            raise RuntimeError(f"{item['ref_key']}: missing kickoff timezone")
+        kickoff = min(kickoff, cutoff)
+    if not item.get("run_created_at") or item["run_created_at"] > item["created_at"]:
+        raise RuntimeError(f"{item['ref_key']}: missing original sim at publication")
+    if item["created_at"] >= kickoff:
+        if item["status"] == "published":
+            raise RuntimeError(f"{item['ref_key']}: published at or after kickoff")
+        return False  # already-started games were never bettable, even without the gates
+    return True
+
+
+def _grade_lineup(item: dict, actuals: dict, games: dict) -> dict | None:
+    from ..dfs.validate import CLASSIC_SLOTS, SHOWDOWN_SLOTS
+    from ..results.dfs_grade import _slot_from_index
+
+    payload = item["payload"]
+    players = payload.get("player_ids") or []
+    slots = [str(s).upper().rstrip("0123456789") for s in payload.get("slots") or []]
+    if (slots not in (CLASSIC_SLOTS, SHOWDOWN_SLOTS) or len(players) != len(slots)
+            or len(payload.get("dk_ids") or []) != len(slots)
+            or len(set(players)) != len(slots) or not all(players)):
+        raise RuntimeError(f"{item['ref_key']}: incomplete DK roster on {item['slate']}")
+    total = 0.0
+    for pid, slot in zip(players, slots, strict=True):
+        pts, _ = _slot_from_index(pid, actuals)
+        gid = (actuals.get(pid) or {}).get("game_id")
+        if pts is None or not gid:
+            raise RuntimeError(f"{item['ref_key']}: missing final DK points for {pid} ({gid})")
+        if not _before_kickoff(item, games.get(gid)):
+            return None
+        total += pts * (1.5 if slot == "CPT" else 1)
+    return {
+        "id": item["id"], "ref_key": item["ref_key"], "actual_fpts": total,
+        "outcome": None, "pnl": None, "clv_points": None,
+    }
+
+
+def _persist_grades(graded: list[dict], *, season: int, week: int, run_id: str | None,
+                    summary: dict) -> None:
+    """One transaction: a concurrent supersession invalidates the entire batch."""
+    from ..db import conn
+    from .workspace import log_event
+
+    with conn() as c, c.cursor() as cur:
+        cur.execute("select pg_advisory_xact_lock(%s, %s)", (season, week))
+        if graded:
+            cur.executemany(
+                """
+                update ops.agent_card
+                set outcome = %(outcome)s, pnl = %(pnl)s, clv_points = %(clv_points)s,
+                    actual_fpts = %(actual_fpts)s, graded_at = now()
+                where id = %(id)s::uuid and status = 'published'
+                """,
+                graded,
+            )
+            if cur.rowcount != len(graded):
+                raise RuntimeError("published card changed while grading; retry")
+        log_event(actor="grade", type="card_graded", reason="Card vs. original sim candidates",
+                  after=summary, season=season, week=week, run_id=run_id, cursor=cur)
+
+
+def grade_week(season: int, week: int, *, games: dict | None = None,
+               run_id: str | None = None) -> dict[str, Any]:
+    """Compare the final cut to the same sim's frozen pre-gate pool, at the same quotes."""
+    from psycopg.errors import UndefinedTable
+
+    from ..db import read_sql
+    from ..results import grade, slate_actuals
 
     try:
         card = read_sql(
             """
-            select id::text as id, kind, status, game_id, ref_key, payload
-            from ops.agent_card
-            where season = %s and week = %s and status = 'published'
+            select c.id::text, c.kind, c.status, c.game_id, c.ref_key, c.payload,
+                   c.slate, c.run_id::text, c.created_at, r.created_at as run_created_at
+            from ops.agent_card c
+            left join model.sim_runs r on r.run_id = c.run_id and r.season = c.season and r.week = c.week
+            where c.season = %s and c.week = %s and c.status in ('published','withheld','needs_human')
+              and (%s::uuid is null or c.run_id = %s::uuid)
             """,
-            (season, week),
+            (season, week, run_id, run_id),
         )
-        results = read_sql(
-            """
-            select ref_id, market_type, side, outcome, pnl::float8 as pnl,
-                   clv_points::float8 as clv_points, is_last_snapshot
-            from model.results
-            where run_id in (
-              select distinct run_id from ops.agent_card
-              where season = %s and week = %s and run_id is not null
-            )
-            """,
-            (season, week),
-        )
-    except Exception as e:
-        if "does not exist" in str(e):
+    except UndefinedTable as e:
+        if "ops.agent_card" in str(e):
             return {"skipped": "ops.agent_card is not migrated"}
         raise
-    rows = [] if card.is_empty() else list(card.iter_rows(named=True))
-    result_rows = [] if results.is_empty() else list(results.iter_rows(named=True))
-    graded = grade_bets(rows, result_rows)
-    for item in graded:
-        if not item.get("id"):
-            continue
-        execute(
-            """
-            update ops.agent_card
-            set outcome = %s, pnl = %s, clv_points = %s, actual_fpts = %s, graded_at = now()
-            where id = %s::uuid
-            """,
-            (item["outcome"], item["pnl"], item["clv_points"], item["actual_fpts"], item["id"]),
-        )
-    summary = record_summary(graded, baseline_pnl)
-    summary["graded"] = len(graded)
-    return summary
+    if card.is_empty():
+        return {"skipped": "no card for this week/run"}
+    games = grade.final_games(season, week) if games is None else games
+    rows = card.to_dicts()
+    bets = [r for r in rows if r["kind"] == "bet" and _before_kickoff(r, games.get(r["game_id"]))]
+    for bet in bets:
+        if not bet["payload"].get("market_line_id"):
+            raise RuntimeError(f"{bet['ref_key']}: missing market_line_id")
+    raw = grade_bets(bets, grade.card_results(bets, games), ungated=True)
+    lineups = [r for r in rows if r["kind"] == "lineup"]
+    if lineups:
+        actuals = slate_actuals.index(season, week)
+        for item in lineups:
+            if not (item.get("slate") or "").startswith(f"{season}_{week:02d}_"):
+                raise RuntimeError(f"{item['ref_key']}: missing or wrong DK slate")
+            graded = _grade_lineup(item, actuals, games)
+            if graded is not None:
+                raw.append(graded)
+    published = {r["id"] for r in rows if r["status"] == "published"}
+    kept = [row for row in raw if row["id"] in published]
+    summary = record_summary(kept)
+    summary.update({f"baseline_{k}": v for k, v in record_summary(raw).items()})
+    _persist_grades(kept, season=season, week=week, run_id=run_id, summary=summary)
+    return {**summary, "graded": len(kept)}
 
 
 def record_summary(graded: list[dict], baseline_pnl: list[float] | None = None) -> dict[str, Any]:
-    """W-L, flat ROI, mean CLV, next to an optional ungated-sim pnl list."""
-    bets = [g for g in graded if g.get("outcome") is not None or g.get("pnl") is not None]
-    decided = [g for g in bets if g.get("outcome") in (0, 1)]
-    wins = sum(1 for g in decided if g["outcome"] == 1)
-    losses = sum(1 for g in decided if g["outcome"] == 0)
-    pnls = [float(g["pnl"]) for g in bets if g.get("pnl") is not None]
+    """ROI is total profit over total stake, including pushes in both denominators."""
+    bets = [g for g in graded if g.get("pnl") is not None]
+    wins = sum(g["outcome"] == 1 for g in bets)
+    losses = sum(g["outcome"] == 0 for g in bets)
+    kelly_stake = sum(g["stake_kelly"] for g in bets)
+    kelly_pnl = sum(g["pnl_kelly"] for g in bets)
     clvs = [float(g["clv_points"]) for g in bets if g.get("clv_points") is not None]
     lineup_pts = [float(g["actual_fpts"]) for g in graded if g.get("actual_fpts") is not None]
-    base = [float(x) for x in (baseline_pnl or [])]
-    return {
+    summary = {
         "wins": wins,
         "losses": losses,
-        "pushes": len(bets) - len(decided),
-        "flat_roi": (sum(pnls) / len(pnls)) if pnls else None,
+        "pushes": len(bets) - wins - losses,
+        "flat_roi": sum(g["pnl"] for g in bets) / len(bets) if bets else None,
+        "kelly_roi": kelly_pnl / kelly_stake if kelly_stake else None,
         "mean_clv": (sum(clvs) / len(clvs)) if clvs else None,
         "lineup_actual_mean": (sum(lineup_pts) / len(lineup_pts)) if lineup_pts else None,
-        "baseline_flat_roi": (sum(base) / len(base)) if base else None,
         "n_bets": len(bets),
         "n_lineups": len(lineup_pts),
     }
+    if baseline_pnl is not None:
+        summary["baseline_flat_roi"] = sum(baseline_pnl) / len(baseline_pnl) if baseline_pnl else None
+    return summary

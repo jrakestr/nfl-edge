@@ -300,6 +300,7 @@ def test_a_pick_that_leaves_the_card_is_superseded_and_logged_once():
 def test_card_publishes_edge_and_withholds_a_veto_and_a_tied_debate(tmp_path: Path):
     bets = [
         {"game_id": "g1", "market_type": "spread", "side": "home", "edge": 0.04,
+         "market_line_id": 42,
          "line": -3.5, "kelly_fraction": 0.01, "price": -110, "checks_ok": True,
          "pick_label": "WAS -3.5"},
         {"game_id": "g2", "market_type": "total", "side": "over", "edge": 0.02,
@@ -328,6 +329,8 @@ def test_card_publishes_edge_and_withholds_a_veto_and_a_tied_debate(tmp_path: Pa
     graded = card.grade_bets(
         [{**by_ref["bet:g1:spread:home"], "id": "c1", "status": "published"}],
         [{"ref_id": "g1", "market_type": "spread", "side": "home", "outcome": 1,
+          "run_id": "run", "market_line_id": 42, "predated_kickoff": True,
+          "line": 3.5, "price": -110,
           "pnl": 0.91, "clv_points": 0.5, "is_last_snapshot": True}],
     )
     summary = card.record_summary(graded, baseline_pnl=[-1.0, 1.0])

@@ -1649,6 +1649,23 @@ def grade(
     except (RuntimeError, ValueError, OSError) as e:
         typer.echo(f"grade-jev: skipped ({e})")
 
+    card = report.card or {}
+    if card.get("skipped"):
+        typer.echo(f"card: skipped ({card['skipped']})")
+    elif "graded" in card:
+        def _fmt_roi(v):
+            return f"{v:+.1%}" if v is not None else "-"
+        def _fmt_num(v, d=2):
+            return f"{v:.{d}f}" if v is not None else "-"
+        typer.echo(
+            f"card: {card['wins']}-{card['losses']}-{card['pushes']} "
+            f"flat={_fmt_roi(card['flat_roi'])} kelly={_fmt_roi(card['kelly_roi'])} "
+            f"clv={_fmt_num(card['mean_clv'])} lineups={_fmt_num(card['lineup_actual_mean'], 1)} "
+            f"| sim baseline: {card['baseline_wins']}-{card['baseline_losses']}-{card['baseline_pushes']} "
+            f"flat={_fmt_roi(card['baseline_flat_roi'])} kelly={_fmt_roi(card['baseline_kelly_roi'])} "
+            f"clv={_fmt_num(card['baseline_mean_clv'])} lineups={_fmt_num(card['baseline_lineup_actual_mean'], 1)}"
+        )
+
     from .rebuild import prune_draws
 
     for line in prune_draws(season=season, week=week):
