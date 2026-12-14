@@ -45,6 +45,7 @@ class GradeReport:
     dfs: dict = field(default_factory=dict)
     props: dict = field(default_factory=dict)
     elo: dict = field(default_factory=dict)
+    card: dict = field(default_factory=dict)
     game_grades: dict = field(default_factory=dict)
 
 
@@ -384,15 +385,93 @@ def _parquet_ok(run_id: str) -> bool:
     )
 
 
+def final_games(season: int, week: int) -> dict[str, dict]:
+    """Check the entire week before writing any grades, including games without edges."""
+    rows = read_sql(
+        """
+        select game_id, home_team, away_team, gameday, gametime, location,
+               result::float8 as result, total::float8 as total
+        from raw.schedules
+        where season = %s and week = %s and game_type is distinct from 'PRE'
+        """,
+        (season, week),
+    ).to_dicts()
+    if not rows:
+        raise RuntimeError(f"missing schedule for {season} week {week}")
+    missing = [g["game_id"] for g in rows if g["result"] is None or g["total"] is None]
+    if missing:
+        raise RuntimeError("missing final results: " + ", ".join(sorted(missing)))
+    return {g["game_id"]: g for g in rows}
+
+
+def _snapshots(game_ids: list[str]) -> tuple[dict[str, list[dict]], dict[int, dict]]:
+    snapshots = read_sql(
+        f"""
+        select id, game_id, captured_at, fetched_at, source, bookmaker,
+               spread_line::float8, total_line::float8, home_spread_odds, away_spread_odds,
+               over_odds, under_odds, home_moneyline, away_moneyline
+        from raw.market_lines where game_id = any(%s) and {CANDIDATE_SQL}
+        order by game_id, captured_at, id
+        """,
+        (game_ids, *candidate_params()),
+    ).to_dicts()
+    by_game: dict[str, list[dict]] = {}
+    for row in snapshots:
+        by_game.setdefault(row["game_id"], []).append(row)
+    return by_game, {s["id"]: s for s in snapshots}
+
+
+def card_results(bets: list[dict], games: dict[str, dict]) -> list[dict]:
+    """Settle frozen edges even when a later sim won the model.results assignment.
+
+    Reuse the raw grader without adding a second run to model.results. Only the
+    close can postdate publication; it too must be known before kickoff.
+    """
+    if not bets:
+        return []
+    edges = read_sql(
+        """
+        select run_id::text, market_line_id, ref_id, market_type, side, price,
+               model_prob::float8, market_prob::float8, edge::float8, kelly_fraction::float8
+        from model.edges
+        where run_id = any(%s::uuid[]) and market_line_id = any(%s::bigint[])
+        """,
+        (list({b["run_id"] for b in bets}), list({b["payload"]["market_line_id"] for b in bets})),
+    )
+    by_game, by_id = _snapshots(list({b["game_id"] for b in bets}))
+    originals = {(b["run_id"], b["payload"]["market_line_id"], b["game_id"],
+                  b["payload"]["market_type"], b["payload"]["side"]): b for b in bets}
+    results = []
+    for e in edges.to_dicts():
+        gid = e["ref_id"]
+        item = originals.get((e["run_id"], e["market_line_id"], gid, e["market_type"], e["side"]))
+        snap = by_id.get(e["market_line_id"])
+        if not item or not snap or snap["game_id"] != gid:
+            continue
+        game = games[gid]
+        kick = kickoff_at(game["gameday"], game.get("gametime"), game.get("location"))
+        if (not is_candidate(snap, kick) or snap["captured_at"] > item["created_at"]
+                or (snap.get("fetched_at") and snap["fetched_at"] > item["created_at"])):
+            raise RuntimeError(f"{item['ref_key']}: market snapshot unavailable at publication")
+        if _line_for(e["market_type"], snap) is None or not e["price"]:
+            raise RuntimeError(f"{item['ref_key']}: missing original line or price")
+        close = pick_close([s for s in by_game[gid] if not s.get("fetched_at")
+                            or s["fetched_at"] < kick], kick, game)
+        [result] = grade_snapshot([e], snap, close, game, None)
+        pred = item["run_created_at"] <= item["created_at"] < kick
+        results.append({**result, "run_id": e["run_id"], "predated_kickoff": pred})
+    return results
+
+
 def run(season: int, week: int, run_id: str | None = None) -> GradeReport:
     runs = _runs(season, week, run_id)
     if runs.is_empty():
         raise RuntimeError(f"no sim run for season={season} week={week} run_id={run_id}")
+    sched_by = final_games(season, week)
     cfg = load_yaml("sim.yaml")["edge"]
     skipped_pq: list[str] = []
     all_rows: list[dict] = []
     meta: dict[tuple[str, str], dict] = {}
-    unplayed: set[str] = set()
     n_verdicts = 0
     kept_runs: list[str] = []
     assignments: list[dict] = []
@@ -419,29 +498,7 @@ def run(season: int, week: int, run_id: str | None = None) -> GradeReport:
         if edges.is_empty():
             continue
         game_ids = edges["game_id"].unique().to_list()
-        snaps = read_sql(
-            f"""
-            select id, game_id, captured_at, source, bookmaker,
-                   spread_line::float8 as spread_line,
-                   total_line::float8 as total_line, home_spread_odds, away_spread_odds,
-                   over_odds, under_odds, home_moneyline, away_moneyline
-            from raw.market_lines
-            where game_id = any(%s) and {CANDIDATE_SQL}
-            order by game_id, captured_at, id
-            """,
-            (game_ids, *candidate_params()),
-        )
-        sched = read_sql(
-            """
-            select game_id, home_team, away_team, gameday, gametime, location,
-                   result::float8 as result, total::float8 as total,
-                   spread_line::float8 as spread_line, total_line::float8 as total_line,
-                   home_spread_odds, away_spread_odds, over_odds, under_odds,
-                   home_moneyline, away_moneyline
-            from raw.schedules where game_id = any(%s)
-            """,
-            (game_ids,),
-        )
+        snaps_by, bet_by = _snapshots(game_ids)
         verd = read_sql(
             """
             select run_id::text, game_id, market_line_id, payload
@@ -451,18 +508,12 @@ def run(season: int, week: int, run_id: str | None = None) -> GradeReport:
         )
         n_verdicts += verd.height
         verd_by_game = {row["game_id"]: row for row in verd.to_dicts()}
-        sched_by = {row["game_id"]: row for row in sched.to_dicts()}
-        snaps_by: dict[str, list[dict]] = {}
-        for s in snaps.to_dicts():
-            snaps_by.setdefault(s["game_id"], []).append(s)
-        bet_by: dict[int, dict] = {s["id"]: s for ss in snaps_by.values() for s in ss}
 
         for gid, part in edges.group_by("game_id"):
             game_id = gid[0] if isinstance(gid, tuple) else gid
+            if game_id not in sched_by:
+                raise RuntimeError(f"missing schedule for {game_id} in {season} week {week}")
             sc = sched_by[game_id]
-            if sc.get("result") is None:
-                unplayed.add(game_id)
-                continue
             kick = kickoff_at(sc["gameday"], sc.get("gametime"), sc.get("location"))
             chosen = run_for_kickoff(run_rows, kick)
             if chosen is not None and rid != chosen:
@@ -510,14 +561,16 @@ def run(season: int, week: int, run_id: str | None = None) -> GradeReport:
                                    else (pl.DataFrame(), None, None, None))
     dfs = dfs_grade.run(season, week, run_id=run_id)
     props = prop_grade.run(season, week, run_id=run_id)
+    from ..agents.card import grade_week
     from ..priors import elo as elo_mod
     from . import game_grades as gg_mod
     elo_written = elo_mod.write_week(season, week)
+    card_summary = grade_week(season, week, games=sched_by, run_id=run_id)
     gg_written = gg_mod.refresh_week(season, week)
     return GradeReport(
         season=season, week=week, run_ids=kept_runs, n_rows=df.height if not df.is_empty() else 0,
-        n_verdicts=n_verdicts, skipped_unplayed=len(unplayed), skipped_no_parquet=skipped_pq,
+        n_verdicts=n_verdicts, skipped_unplayed=0, skipped_no_parquet=skipped_pq,
         assignments=assignments, picks=picks, verdicts=verd_tbl, games=games_tbl, calibration=cal,
         brier_sim=brier_s, brier_close=brier_c, monotone=mono, dfs=dfs, props=props,
-        elo=elo_written, game_grades=gg_written,
+        elo=elo_written, card=card_summary, game_grades=gg_written,
     )

@@ -159,6 +159,14 @@ def ingest(
         typer.echo(f"{name}: {mod.run([season], week=week)}")
 
 
+@ingest_app.command("depth-charts")
+def ingest_depth_charts(season: int = typer.Option(2026)):
+    """Append the latest complete nflverse depth chart without replacing history."""
+    from .ingest.context import refresh_depth
+
+    typer.echo(f"depth chart: {refresh_depth(season)} new rows")
+
+
 @ingest_app.command("odds-api")
 def ingest_odds_api(
     markets: str = typer.Option("h2h,spreads,totals", help="Comma-separated Odds API markets"),
@@ -785,6 +793,76 @@ def phase(
             typer.echo(f"{ph} failed: {e}")
             raise typer.Exit(1) from e
         typer.echo(f"{ph} done: {msg}")
+
+
+agent_app = typer.Typer(help="EdgeStack coordination: freshness, debate, and the daily card.")
+app.add_typer(agent_app, name="agent")
+
+
+@agent_app.command("run")
+def agent_run(
+    week: int = typer.Option(None, help="Default: the week being played"),
+    season: int = typer.Option(2026),
+):
+    """Publish the day's card from the current sim. Withholds on stale inputs."""
+    from . import workflow
+    from .agents.orchestrator import load_and_run
+
+    week = week or workflow.board_week(season)
+    if week is None:
+        typer.echo(f"no current week for {season}; pass --week")
+        raise typer.Exit(1)
+    report = load_and_run(season, week)
+    typer.echo(
+        f"agent run {season} week {week}: {report.status}; "
+        f"{report.n_published} published, {report.n_withheld} withheld, "
+        f"{report.n_human} needs a person"
+    )
+    for flag in report.flags:
+        age = "missing" if flag.age_min is None else f"{flag.age_min:.0f}m"
+        typer.echo(f"  {flag.kind}: {age} (limit {flag.threshold_min:.0f}m) {flag.action}")
+    if report.status == "stale_inputs":
+        raise typer.Exit(1)
+
+
+@agent_app.command("revalidate")
+def agent_revalidate(
+    week: int = typer.Option(None),
+    season: int = typer.Option(2026),
+):
+    """Pull odds and injury status once, then print what is still stale."""
+    from . import workflow
+    from .agents.orchestrator import revalidate
+
+    week = week or workflow.board_week(season)
+    if week is None:
+        typer.echo(f"no current week for {season}; pass --week")
+        raise typer.Exit(1)
+    flags = revalidate(season, week)
+    if not flags:
+        typer.echo(f"revalidate {season} week {week}: fresh")
+        return
+    typer.echo(f"revalidate {season} week {week}: still stale")
+    for flag in flags:
+        age = "missing" if flag.age_min is None else f"{flag.age_min:.0f}m"
+        typer.echo(f"  {flag.kind}: {age} (limit {flag.threshold_min:.0f}m)")
+    raise typer.Exit(1)
+
+
+@agent_app.command("decide")
+def agent_decide(
+    card_id: str = typer.Option(..., help="ops.agent_card id in needs_human"),
+    decision: str = typer.Option(..., help="keep or drop"),
+):
+    """Record a person's keep or drop. Inserts a new card version."""
+    from .agents.orchestrator import apply_decision
+
+    try:
+        new_id = apply_decision(card_id, decision)
+    except (RuntimeError, ValueError) as e:
+        typer.echo(str(e))
+        raise typer.Exit(1) from e
+    typer.echo(f"decide {decision}: {new_id}")
 
 
 @app.command("change-check")
@@ -1589,6 +1667,23 @@ def grade(
                 )
     except (RuntimeError, ValueError, OSError) as e:
         typer.echo(f"grade-jev: skipped ({e})")
+
+    card = report.card or {}
+    if card.get("skipped"):
+        typer.echo(f"card: skipped ({card['skipped']})")
+    elif "graded" in card:
+        def _fmt_roi(v):
+            return f"{v:+.1%}" if v is not None else "-"
+        def _fmt_num(v, d=2):
+            return f"{v:.{d}f}" if v is not None else "-"
+        typer.echo(
+            f"card: {card['wins']}-{card['losses']}-{card['pushes']} "
+            f"flat={_fmt_roi(card['flat_roi'])} kelly={_fmt_roi(card['kelly_roi'])} "
+            f"clv={_fmt_num(card['mean_clv'])} lineups={_fmt_num(card['lineup_actual_mean'], 1)} "
+            f"| sim baseline: {card['baseline_wins']}-{card['baseline_losses']}-{card['baseline_pushes']} "
+            f"flat={_fmt_roi(card['baseline_flat_roi'])} kelly={_fmt_roi(card['baseline_kelly_roi'])} "
+            f"clv={_fmt_num(card['baseline_mean_clv'])} lineups={_fmt_num(card['baseline_lineup_actual_mean'], 1)}"
+        )
 
     from .rebuild import prune_draws
 

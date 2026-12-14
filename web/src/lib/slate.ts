@@ -131,6 +131,7 @@ export function navHref(
   search?: URLSearchParams | null,
 ): string {
   if (label === "Players") return withPickParams("/players", search);
+  if (label === "Card") return ctx.week == null ? fallback : `/card?week=${ctx.week}`;
   // LOC league is a separate season-long league: no slate, games, or week params travel with it.
   if (label === "LOC league" || label === "Contest history") return fallback;
   if (ctx.week == null) return withPickParams(fallback, search);

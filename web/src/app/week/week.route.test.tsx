@@ -67,6 +67,9 @@ vi.mock("@/lib/queries/players", () => ({
 vi.mock("@/lib/queries/game-detail", () => ({
   gameDetail: async () => ({ grid: null, lineHistory: [], correlations: [] }),
 }));
+vi.mock("@/lib/queries/coordination", () => ({
+  freshnessSnapshot: async () => ({ missing: false, gameDay: false, rows: [] }),
+}));
 vi.mock("@/lib/queries/team-inputs", async (importOriginal) => {
   const orig = await importOriginal<typeof import("@/lib/queries/team-inputs")>();
   return { ...orig, teamInputsForRun: async () => ({}) };

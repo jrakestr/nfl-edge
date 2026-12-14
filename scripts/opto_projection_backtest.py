@@ -1,7 +1,9 @@
 """Rebuild 150 mass lineups per main slate under projection variants; score vs actuals and contest.
 
-Usage: uv run python scripts/opto_projection_backtest.py 2,4,5,6,7 sim,sal50,adj50,adj25,fp 4
-FantasyPros variants only run weeks with pre-kickoff FantasyPros rows (5+)."""
+Usage: uv run python scripts/opto_projection_backtest.py 2,4,5,6,7 sim,sal50,adj50,adj25,fp,lev0,levmid,levhi 4
+FantasyPros and leverage variants only run weeks with pre-kickoff FantasyPros rows (5+).
+lev0 / levmid / levhi are report-only (λ = 0 / 0.5 / 1.5 on edge×(1−own)). They do not
+change constructions.json. Promotion waits on the calibration gate and an operator OK."""
 import csv
 import json
 import shutil
@@ -29,7 +31,8 @@ def q(sql, p=()):
 def slate_players(week, rid):
     rows = q("""
       select distinct on (s.player_id) s.name, s.team, s.position, s.salary, s.player_id, s.player_dk_id::text,
-             pp.fpts_dk_mean::float8, fp.fpts_dk::float8, sa.dk_pts::float8
+             pp.fpts_dk_mean::float8, fp.fpts_dk::float8, sa.dk_pts::float8,
+             ex.own_field_sim::float8
       from raw.dk_salaries s
       left join model.proj_players pp on pp.run_id=%s and pp.player_id=s.player_id
       left join raw.schedules g on g.game_id=pp.game_id
@@ -37,9 +40,13 @@ def slate_players(week, rid):
         and fp.player_id=s.player_id
         and fp.ingested_at < ((g.gameday||' '||g.gametime)::timestamp at time zone 'America/New_York')
       left join model.slate_actuals sa on sa.season=2026 and sa.week=%s and sa.player_id=s.player_id
+      left join model.dfs_exposure ex
+        on ex.run_id=pp.run_id and ex.player_id=s.player_id and ex.slate_id=s.slate_id
       where s.site='dk' and s.slate_id=%s and s.player_id is not null
       order by s.player_id, (s.roster_position='FLEX')""", (rid, week, week, f"2026_{week:02d}_main"))
-    return [dict(zip(["name", "team", "pos", "salary", "pid", "dk", "sim", "fp", "act"], r)) for r in rows]
+    return [dict(zip(
+        ["name", "team", "pos", "salary", "pid", "dk", "sim", "fp", "act", "own"], r,
+    )) for r in rows]
 
 
 def salary_prior(week):
@@ -64,6 +71,12 @@ def variant_mean(v, p, prior):
     if v == "sal50":
         a, b = prior.get(p["pos"], (None, None))
         return None if sim is None or a is None else 0.5 * sim + 0.5 * (a + b * p["salary"])
+    if v in ("lev0", "levmid", "levhi"):
+        from nfl_edge.agents.leverage import LAMBDAS, leveraged_points
+        lam = {"lev0": LAMBDAS["cash"], "levmid": LAMBDAS["balanced"], "levhi": LAMBDAS["gpp"]}[v]
+        if sim is None or fp is None:
+            return None
+        return leveraged_points(sim, fp, p["salary"], p.get("own") or 0.0, lam)
     if sim is None or fp is None:
         return None
     w = {"adj50": 0.5, "adj25": 0.25, "fp": 0.0}[v]

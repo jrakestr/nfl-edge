@@ -22,6 +22,9 @@ const ROOT: Record<string, string> = {
   research: "Research Lab",
   history: "Contest history",
   grading: "Grading",
+  card: "Card",
+  audit: "Audit",
+  debate: "Debate",
   claims: "Claims",
   league: "LOC league",
 };

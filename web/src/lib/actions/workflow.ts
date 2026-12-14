@@ -46,7 +46,7 @@ export async function unlockWorkflow(password: string): Promise<Result> {
     httpOnly: true,
     secure: true,
     sameSite: "strict",
-    path: "/workflow",
+    path: "/",
     maxAge: 60 * 60 * 24 * 30,
   });
   revalidatePath("/workflow");
