@@ -43,7 +43,14 @@ class RunReport:
         return sum(1 for i in self.items if i["status"] == "needs_human")
 
 
-def _research(runner: Runner, season: int, week: int, retry: list[StaleFlag] | None = None) -> None:
+def _research(
+    runner: Runner,
+    season: int,
+    week: int,
+    retry: list[StaleFlag] | None = None,
+    *,
+    force_odds: bool = False,
+) -> None:
     from ..workflow import StepFailed
 
     sw = ["--season", str(season), "--week", str(week)]
@@ -51,7 +58,7 @@ def _research(runner: Runner, season: int, week: int, retry: list[StaleFlag] | N
         "depth_chart": ["ingest", "depth-charts", "--season", str(season)],
         "injuries": ["ingest", "fantasypros-status", *sw],
         "odds": ["ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us",
-                 *(["--force"] if retry is not None else [])],
+                 *(["--force"] if (retry is not None or force_odds) else [])],
     }
     for kind, args in pulls.items():
         if retry is not None and kind not in {f.kind for f in retry}:
@@ -529,7 +536,7 @@ def revalidate(season: int, week: int) -> list[StaleFlag]:
 
     from .. import workflow
 
-    _research(workflow.run_cli, season, week)
+    _research(workflow.run_cli, season, week, force_odds=True)
     return enforce_safe(season, week, datetime.now(UTC))
 
 
