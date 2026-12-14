@@ -192,6 +192,7 @@ def test_unavailable_sim_and_locked_slate_are_not_raw_candidates(week):
 
 def test_weekly_grade_passes_card_summary_through_after_dfs(week, monkeypatch):
     from nfl_edge.priors import elo
+    from nfl_edge.results import game_grades
 
     # No draw parquet left, but the original edge and every final score still exist.
     monkeypatch.setattr(grade, "_runs", lambda *_: pl.DataFrame([{"run_id": "original"}]))
@@ -199,6 +200,7 @@ def test_weekly_grade_passes_card_summary_through_after_dfs(week, monkeypatch):
     monkeypatch.setattr(grade.dfs_grade, "run", lambda *a, **kw: {})
     monkeypatch.setattr(grade.prop_grade, "run", lambda *a, **kw: {})
     monkeypatch.setattr(elo, "write_week", lambda *_: {})
+    monkeypatch.setattr(game_grades, "refresh_week", lambda *_: {})
     report = grade.run(2026, 15)
     assert report.n_rows == 0
     assert report.card["graded"] == 2

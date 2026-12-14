@@ -97,8 +97,8 @@ def test_salaries_without_files_fails_with_a_reason(monkeypatch):
 
 def test_lines_plan_pulls_odds_softly_then_lines():
     steps = W.plan("lines", W.Context(2026, 7))
-    assert steps[0].fn is not None  # freshness gate; the real CLI enforces it
-    assert steps[1].args[:2] == ("ingest", "odds-api") and steps[1].soft
+    assert steps[0].args[:2] == ("ingest", "odds-api") and steps[0].soft
+    assert steps[1].fn is not None  # freshness gate runs after odds refresh
     assert list(steps[-1].args) == ["lines", "--season", "2026", "--week", "7"]
     assert not steps[-1].soft
 

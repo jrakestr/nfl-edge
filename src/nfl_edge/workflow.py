@@ -199,9 +199,9 @@ def plan(phase: str, ctx: Context) -> list[Step]:
     if phase == "lines":
         if ctx.odds_refreshed:
             return [Step(fn=_freshness_gate), _step("lines", *ctx.sw())]
-        return [Step(fn=_freshness_gate),
-                _step("ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us",
+        return [_step("ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us",
                       soft=True),
+                Step(fn=_freshness_gate),
                 _step("lines", *ctx.sw())]
     if phase == "props":
         return _props(ctx)

@@ -2,7 +2,14 @@ import { blockedInputs, cardUpload, type CardGate, type CardSalary } from "@/lib
 import { sql } from "@/lib/db";
 import { cardGrades, cardItems, freshnessSnapshot } from "./coordination";
 import { slateId } from "./dfs";
-import { pickDefaultRun, runsForWeekWithLineups, slateGameCount } from "./runs";
+import { pickDefaultRun, runsForWeekWithLineups } from "./runs";
+
+async function weekGameCount(season: number, week: number): Promise<number> {
+  const rows = await sql()`
+    select count(*)::int as n from raw.schedules
+    where season = ${season} and week = ${week} and coalesce(game_type, '') <> 'PRE'`;
+  return rows[0]?.n ?? 0;
+}
 
 async function mainSalaries(season: number, week: number, slate: string): Promise<CardSalary[]> {
   const rows = await sql()`
@@ -23,7 +30,7 @@ export async function loadCard(season: number, week: number) {
     cardItems(season, week),
     freshnessSnapshot(season, week),
     runsForWeekWithLineups(season, week, "dk", slate),
-    slateGameCount(season, week),
+    weekGameCount(season, week),
     cardGrades(season, week),
   ]);
   const run = pickDefaultRun(runs, games);
