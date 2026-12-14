@@ -1,8 +1,10 @@
 import { cache } from "react";
-import { cached, LINE_TTL } from "@/lib/cache";
+import { cached, LINE_TTL, RUN_TTL, weekTag } from "@/lib/cache";
 import { DEFAULT_WEEK } from "@/lib/config";
 import { sql } from "@/lib/db";
 import { RunRowSchema, WeekRunsSchema, type RunRow, type WeekRuns } from "@/lib/types";
+
+const RUNS_LIST_TTL = 30;
 
 /** A run plus how many proj_games rows it wrote. Used to skip a partial Sunday sim. */
 export type RunWithCount = RunRow & { n_games: number; n_player_games: number; draws_pruned: boolean };
@@ -23,6 +25,15 @@ export async function weeksWithRuns(season: number): Promise<WeekRuns[]> {
 
 /** REG weeks on the schedule, newest first. The week switcher uses this, not sim_runs. */
 export async function weeksWithSchedule(season: number): Promise<number[]> {
+  return (
+    (await cached(["weeksWithSchedule", season], () => weeksWithScheduleQuery(season), {
+      tags: [`season:${season}`],
+      revalidate: RUN_TTL,
+    })) ?? []
+  );
+}
+
+async function weeksWithScheduleQuery(season: number): Promise<number[]> {
   const rows = await sql()`
     select distinct week from raw.schedules
     where season = ${season} and game_type = 'REG'
@@ -70,11 +81,22 @@ export const displayWeek = cache(async (season: number): Promise<number> => {
 
 /** Scheduled games for the week — the full-slate size a sim must match. */
 export const slateGameCount = cache(async (season: number, week: number): Promise<number> => {
+  return (
+    (await cached(["slateGameCount", season, week], () => slateGameCountQuery(season, week), {
+      tags: [weekTag(season, week)],
+      revalidate: RUN_TTL,
+    })) ?? 0
+  );
+});
+
+async function slateGameCountQuery(season: number, week: number): Promise<number> {
   const rows = await sql()`
     select count(*)::int as n from raw.schedules
     where season = ${season} and week = ${week} and game_type = 'REG'`;
   return rows[0]?.n ?? 0;
-});
+}
+
+type CachedRunWithLineups = Omit<RunWithLineups, "created_at"> & { created_at: string };
 
 /** Runs for a week plus lineup counts for one site+slate. */
 export async function runsForWeekWithLineups(
@@ -83,6 +105,24 @@ export async function runsForWeekWithLineups(
   site: string,
   slateId: string,
 ): Promise<RunWithLineups[]> {
+  const rows =
+    (await cached(
+      ["runsForWeekWithLineups", season, week, site, slateId],
+      () => runsForWeekWithLineupsQuery(season, week, site, slateId),
+      { tags: [weekTag(season, week)], revalidate: RUNS_LIST_TTL },
+    )) ?? [];
+  return rows.map((r) => ({
+    ...r,
+    created_at: new Date(r.created_at),
+  }));
+}
+
+async function runsForWeekWithLineupsQuery(
+  season: number,
+  week: number,
+  site: string,
+  slateId: string,
+): Promise<CachedRunWithLineups[]> {
   const rows = await sql()`
     select r.run_id, r.season, r.week, r.created_at, r.draws_per_game, r.git_sha,
            (select count(*)::int from model.proj_games p where p.run_id = r.run_id) as n_games,
@@ -102,6 +142,7 @@ export async function runsForWeekWithLineups(
     const parsed = RunRowSchema.parse(r);
     return {
       ...parsed,
+      created_at: parsed.created_at.toISOString(),
       n_games: Number(r.n_games),
       n_player_games: Number(r.n_player_games),
       n_lineups: Number(r.n_lineups),
@@ -124,8 +165,22 @@ export async function lineupRunForWeek(
   return pickLineupRun(runs, slateGames, pinned);
 }
 
+type CachedRunWithCount = Omit<RunWithCount, "created_at"> & { created_at: string };
+
 /** Runs for a week, newest first (feeds the RunBadge's run picker). */
 export const runsForWeek = cache(async (season: number, week: number): Promise<RunWithCount[]> => {
+  const rows =
+    (await cached(["runsForWeek", season, week], () => runsForWeekQuery(season, week), {
+      tags: [weekTag(season, week)],
+      revalidate: RUNS_LIST_TTL,
+    })) ?? [];
+  return rows.map((r) => ({
+    ...r,
+    created_at: new Date(r.created_at),
+  }));
+});
+
+async function runsForWeekQuery(season: number, week: number): Promise<CachedRunWithCount[]> {
   const rows = await sql()`
     select r.run_id, r.season, r.week, r.created_at, r.draws_per_game, r.git_sha,
            (select count(*)::int from model.proj_games p where p.run_id = r.run_id) as n_games,
@@ -143,12 +198,13 @@ export const runsForWeek = cache(async (season: number, week: number): Promise<R
     const parsed = RunRowSchema.parse(r);
     return {
       ...parsed,
+      created_at: parsed.created_at.toISOString(),
       n_games: Number(r.n_games),
       n_player_games: Number(r.n_player_games),
       draws_pruned: Boolean(r.draws_pruned),
     };
   });
-});
+}
 
 /**
  * Newest run whose proj_games count equals the week's schedule. A pinned id wins when
