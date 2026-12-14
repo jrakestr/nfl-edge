@@ -14,6 +14,7 @@ describe("Sidebar slate links", () => {
   it("Players stays newest Main; others keep the current slate", () => {
     render(<Sidebar collapsed={false} onToggle={() => {}} />);
     expect(screen.getByRole("link", { name: "Players" })).toHaveAttribute("href", "/players");
+    expect(screen.getByRole("link", { name: "Card" })).toHaveAttribute("href", "/card?week=1");
     expect(screen.getByRole("link", { name: "Games" })).toHaveAttribute("href", "/week/1/games?slate=full");
     expect(screen.getByRole("link", { name: "Lineups" })).toHaveAttribute("href", "/week/1/dfs/dk/full");
     expect(screen.getByRole("link", { name: "Optimize" })).toHaveAttribute("href", "/week/1/optimize/dk/full");

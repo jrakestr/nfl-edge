@@ -55,7 +55,11 @@ export function StaleBanner({ snapshot }: { snapshot: FreshnessSnapshot }) {
       className="min-h-11 rounded-md border border-warn bg-warn-tint px-3 py-2 t-body text-warn"
       role="status"
     >
-      STALE — do not act. {stale.join(", ")}.
+      STALE — do not act. {stale.map((kind) => {
+        const age = snapshot.rows.find((row) => row.kind === kind)?.ageMin;
+        const limit = limitMinutes(kind, snapshot.gameDay);
+        return limit == null ? kind : `${kind.replaceAll("_", " ")}: ${ageLabel(age ?? null)} (limit ${limit}m)`;
+      }).join(", ")}.
     </p>
   );
 }

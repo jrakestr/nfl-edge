@@ -1,10 +1,11 @@
+import Link from "next/link";
 import type { AuditEvent } from "@/lib/queries/coordination";
 
 function side(value: unknown): string {
   if (value == null) return "—";
   if (typeof value === "object") {
-    const row = value as { status?: string; reason?: string; payload?: { pick_label?: string } };
-    const label = row.payload?.pick_label;
+    const row = value as { status?: string; reason?: string; payload?: { pick_label?: string; names?: string[] } };
+    const label = row.payload?.pick_label ?? row.payload?.names?.join(", ");
     return [row.status, label, row.reason].filter(Boolean).join(" · ") || "updated";
   }
   return String(value);
@@ -27,6 +28,15 @@ export function EventTimeline({ events }: { events: AuditEvent[] }) {
             {event.gameId ? ` · ${event.gameId}` : ""}
             {event.playerId ? ` · ${event.playerId}` : ""}
           </p>
+          {event.debateId && <Link className="t-caption underline" href={`/debate/${event.debateId}`}>Debate transcript</Link>}
+          {!!event.sources?.length && (
+            <details className="t-caption wrap-anywhere">
+              <summary>Source data</summary>
+              {event.sources.map((source, i) => (
+                <p key={i}>{typeof source === "string" ? source : JSON.stringify(source)}</p>
+              ))}
+            </details>
+          )}
         </li>
       ))}
     </ol>

@@ -1,5 +1,7 @@
+import { notFound } from "next/navigation";
 import { DebateTranscript } from "@/components/coordination/DebateTranscript";
-import { debateThread } from "@/lib/queries/coordination";
+import { cardIdDispatch } from "@/lib/card-dispatch";
+import { debateThread, debateVerdict } from "@/lib/queries/coordination";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +12,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const messages = await debateThread(id);
+  if (!cardIdDispatch(id)) notFound();
+  const [messages, verdict] = await Promise.all([debateThread(id), debateVerdict(id)]);
   const missing = messages == null;
   const empty = !missing && messages.length === 0;
 
@@ -27,7 +30,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       ) : (
         <DebateTranscript
           messages={messages}
-          verdict={empty ? "No transcript. An unresolved item stays needs_human." : null}
+          verdict={verdict ?? (empty ? "No transcript. An unresolved item stays needs_human." : "No recorded decision.")}
         />
       )}
     </div>

@@ -27,12 +27,12 @@ async function dispatch(inputs: Record<string, string>): Promise<Result> {
     },
     body: JSON.stringify({ ref: "main", inputs }),
     cache: "no-store",
-  });
+  }).catch(() => null);
+  if (!res) return { ok: false, error: "Could not reach GitHub. Check the Agent card run history before retrying." };
   if (res.status !== 204 && res.status !== 200) {
-    const body = (await res.text()).slice(0, 200);
-    return { ok: false, error: `GitHub refused the run (HTTP ${res.status}): ${body}` };
+    return { ok: false, error: `GitHub refused the run (HTTP ${res.status}). Check agent.yml on main and Actions write access.` };
   }
-  return { ok: true, message: "Started on GitHub. The page updates when the run finishes." };
+  return { ok: true, message: "Queued on GitHub. Refresh this page when the run finishes." };
 }
 
 export async function triggerRevalidate(week: number): Promise<Result> {

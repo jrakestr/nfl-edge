@@ -28,6 +28,15 @@ export function DebateTranscript({
                   {message.confidence != null ? ` · ${Math.round(message.confidence * 100)}%` : ""}
                 </p>
                 <p className="t-body mt-1">{message.content}</p>
+                {Array.isArray(message.basis) && message.basis.length > 0 && (
+                  <details className="mt-2 t-caption wrap-anywhere">
+                    <summary>Evidence ({message.basis.length})</summary>
+                    {message.basis.map((row, i) => {
+                      const b = (row && typeof row === "object" ? row : {}) as { dataset_id?: unknown; source_url?: unknown };
+                      return <p key={i}>{String(b.dataset_id ?? "Unknown")} · {String(b.source_url ?? "")}</p>;
+                    })}
+                  </details>
+                )}
               </article>
             </li>
           );
@@ -38,7 +47,7 @@ export function DebateTranscript({
           {verdict}
         </p>
       ) : (
-        <p className="t-body font-semibold">Transcript closed.</p>
+        <p className="t-body font-semibold">No recorded decision.</p>
       )}
     </div>
   );

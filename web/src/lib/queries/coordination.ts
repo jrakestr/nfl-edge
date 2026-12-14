@@ -50,6 +50,8 @@ export type CardItem = {
   id: string;
   kind: "bet" | "lineup";
   status: string;
+  slate: string | null;
+  orchestrationId: string | null;
   gameId: string | null;
   refKey: string;
   payload: Record<string, unknown>;
@@ -61,23 +63,31 @@ export type CardItem = {
   pnl: number | null;
   clvPoints: number | null;
   actualFpts: number | null;
+  quoteChanged?: boolean;
   createdAt: string;
 };
 
 export async function cardItems(season: number, week: number): Promise<CardItem[] | null> {
   try {
     const rows = await sql()`
-      select id::text as id, kind, status, game_id, ref_key, payload, basis, reason,
+      select id::text as id, kind, status, slate, orchestration_run_id, game_id, ref_key, payload, basis, reason,
              confidence::float8 as confidence, run_id::text as run_id,
              outcome, pnl::float8 as pnl, clv_points::float8 as clv_points,
-             actual_fpts::float8 as actual_fpts, created_at
-      from ops.agent_card
+             actual_fpts::float8 as actual_fpts, created_at,
+             kind='bet' and status in ('published','needs_human') and graded_at is null
+             and not exists (
+               select 1 from model.market_lines_latest m where m.game_id=c.game_id
+                 and m.id::text=c.payload->>'market_line_id'
+             ) as quote_changed
+      from ops.agent_card c
       where season = ${season} and week = ${week} and status <> 'superseded'
       order by kind, ref_key`;
     return rows.map((r) => ({
       id: String(r.id),
       kind: r.kind === "lineup" ? "lineup" : "bet",
       status: String(r.status),
+      slate: r.slate ?? null,
+      orchestrationId: r.orchestration_run_id ?? null,
       gameId: r.game_id ?? null,
       refKey: String(r.ref_key),
       payload: (r.payload ?? {}) as Record<string, unknown>,
@@ -89,6 +99,7 @@ export async function cardItems(season: number, week: number): Promise<CardItem[
       pnl: r.pnl == null ? null : Number(r.pnl),
       clvPoints: r.clv_points == null ? null : Number(r.clv_points),
       actualFpts: r.actual_fpts == null ? null : Number(r.actual_fpts),
+      quoteChanged: r.quote_changed,
       createdAt: new Date(r.created_at).toISOString(),
     }));
   } catch (error) {
@@ -99,6 +110,8 @@ export async function cardItems(season: number, week: number): Promise<CardItem[
 
 export type AuditEvent = {
   id: number;
+  debateId?: string | null;
+  sources?: unknown[];
   gameId: string | null;
   playerId: string | null;
   actor: string;
@@ -113,19 +126,25 @@ export async function auditEvents(
   season: number,
   week: number,
   gameId: string | null,
+  playerId: string | null = null,
 ): Promise<AuditEvent[] | null> {
   try {
     const rows = await sql()`
-      select id::int as id, game_id, player_id, actor, type, before, after, reason, created_at
+      select id::int as id, game_id, player_id, debate_id, dataset_refs, actor, type, before, after, reason, created_at
       from ops.event_log
       where season = ${season} and week = ${week}
         and (${gameId}::text is null or game_id = ${gameId})
-      order by created_at desc
+        and (${playerId}::text is null or player_id = ${playerId}
+          or (before->'payload'->'player_ids') ? ${playerId}::text
+          or (after->'payload'->'player_ids') ? ${playerId}::text)
+      order by created_at desc, id desc
       limit 200`;
     return rows.map((r) => ({
       id: Number(r.id),
       gameId: r.game_id ?? null,
       playerId: r.player_id ?? null,
+      debateId: r.debate_id ?? null,
+      sources: Array.isArray(r.dataset_refs) ? r.dataset_refs : [],
       actor: String(r.actor),
       type: String(r.type),
       before: r.before ?? null,
@@ -149,6 +168,34 @@ export type DebateMessage = {
   round: number;
   createdAt: string;
 };
+
+export async function debateVerdict(id: string): Promise<string | null> {
+  try {
+    const [row] = await sql()`
+      select after->>'status' as status, after->>'winner' as winner, reason
+      from ops.event_log where debate_id=${id}::uuid and type in ('debate_resolved','human_decision')
+      order by id desc limit 1`;
+    return row ? [row.status, row.winner, row.reason].filter(Boolean).join(" · ") : null;
+  } catch (error) {
+    if (missingRelation(error)) return null;
+    throw error;
+  }
+}
+
+export type GradeSummary = Record<string, number | null>;
+
+export async function cardGrades(season: number, week: number): Promise<GradeSummary | null> {
+  try {
+    const [row] = await sql()`
+      select after from ops.event_log
+      where season=${season} and week=${week} and type='card_graded' and run_id is null
+      order by id desc limit 1`;
+    return row?.after ?? null;
+  } catch (error) {
+    if (missingRelation(error)) return null;
+    throw error;
+  }
+}
 
 export async function debateThread(debateId: string): Promise<DebateMessage[] | null> {
   try {
