@@ -6,6 +6,16 @@ from typing import Any
 
 LEASE_MINUTES = 10
 
+
+def _returning(cursor, query: str, params: tuple):
+    if cursor is None:
+        from ..db import conn
+
+        with conn() as c, c.cursor() as cur:
+            return _returning(cur, query, params)
+    cursor.execute(query, params)
+    return cursor.fetchone()[0]
+
 # Pending work, or a claim whose 10-minute lease has expired. One row, locked.
 CLAIM_SQL = """
 update ops.agent_tasks t
@@ -42,7 +52,7 @@ def post_task(run_id: str, intent: str, scope: dict, *, owner: str | None = None
         """
         insert into ops.agent_tasks (run_id, intent, scope, status, owner_agent, lease_expires_at)
         values (%s::uuid, %s, %s::jsonb, %s, %s,
-                case when %s is null then null else now() + interval '10 minutes' end)
+                case when %s::text is null then null else now() + interval '10 minutes' end)
         returning id::text as id
         """,
         (run_id, intent, json.dumps(scope), status, owner, owner),
@@ -81,10 +91,10 @@ def log_event(
     player_id: str | None = None,
     debate_id: str | None = None,
     dataset_refs: list | None = None,
+    cursor=None,
 ) -> int:
-    from ..db import read_sql
-
-    df = read_sql(
+    return _returning(
+        cursor,
         """
         insert into ops.event_log
           (run_id, season, week, game_id, player_id, debate_id, actor, type,
@@ -101,17 +111,15 @@ def log_event(
             json.dumps(dataset_refs or []),
         ),
     )
-    return int(df[0, "id"])
 
 
-def insert_card_row(row: dict[str, Any]) -> str:
+def insert_card_row(row: dict[str, Any], *, cursor=None) -> str:
     """Insert one card version. Caller sets status; payload is never updated later."""
-    from ..db import read_sql
-
     owner = row.get("owner_agent") or "orchestrator"
     if owner != "orchestrator":
         raise PermissionError("only the orchestrator writes the card")
-    df = read_sql(
+    return _returning(
+        cursor,
         """
         insert into ops.agent_card
           (season, week, kind, status, supersedes_id, run_id, orchestration_run_id,
@@ -128,14 +136,14 @@ def insert_card_row(row: dict[str, Any]) -> str:
             row.get("confidence"), row.get("reason"), owner,
         ),
     )
-    return str(df[0, "id"])
 
 
-def supersede_card(card_id: str) -> None:
+def supersede_card(card_id: str, *, cursor=None) -> None:
     """Mark a live row superseded. Payload stays. The partial unique index then allows the new row."""
     from ..db import execute
 
-    execute(
+    run = execute if cursor is None else cursor.execute
+    run(
         """
         update ops.agent_card set status = 'superseded'
         where id = %s::uuid and status <> 'superseded'

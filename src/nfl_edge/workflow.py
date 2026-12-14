@@ -47,6 +47,7 @@ class Context:
     field_size: int | None = None
     iterations: int | None = None
     full_field: bool = False
+    odds_refreshed: bool = False
 
     def sw(self) -> list[str]:
         return ["--season", str(self.season), "--week", str(self.week)]
@@ -196,6 +197,8 @@ def plan(phase: str, ctx: Context) -> list[Step]:
     if phase == "sim":
         return [Step(fn=_sim_step)]
     if phase == "lines":
+        if ctx.odds_refreshed:
+            return [Step(fn=_freshness_gate), _step("lines", *ctx.sw())]
         return [Step(fn=_freshness_gate),
                 _step("ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us",
                       soft=True),

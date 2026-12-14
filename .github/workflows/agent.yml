@@ -27,7 +27,7 @@ on:
         options: [keep, drop]
 
 concurrency:
-  group: nfl-edge-agent
+  group: nfl-edge-pipeline
   cancel-in-progress: false
 
 permissions:
@@ -56,7 +56,10 @@ jobs:
       - name: Check secrets
         run: |
           missing=""
-          for k in DATABASE_URL SUPABASE_URL SUPABASE_SERVICE_KEY ODDS_API_KEY FANTASY_PROS_API_KEY; do
+          required=(DATABASE_URL)
+          if [ "$COMMAND" != decide ]; then required+=(ODDS_API_KEY FANTASY_PROS_API_KEY); fi
+          if [ "$COMMAND" = run ]; then required+=(SUPABASE_URL SUPABASE_SERVICE_KEY); fi
+          for k in "${required[@]}"; do
             [ -n "${!k}" ] || missing="$missing $k"
           done
           if [ -n "$missing" ]; then
@@ -69,6 +72,10 @@ jobs:
           enable-cache: true
 
       - run: uv sync --frozen
+      - name: Install the lineup optimizer
+        if: inputs.command == 'run'
+        working-directory: vendor/NFL-DFS-Tools
+        run: uv sync --frozen
       - run: uv run nfl-edge db migrate
 
       - name: Resolve week
@@ -76,7 +83,7 @@ jobs:
         run: |
           # Digits only, then a range check. The raw dispatch string is never
           # written to GITHUB_ENV (a newline there becomes another env var).
-          raw=$(printf '%s' "$WEEK" | tr -dc '0-9')
+          raw="$WEEK"
           if [ -z "$raw" ]; then
             raw=$(uv run python -c "from nfl_edge.workflow import board_week; print(board_week(2026) or '')" | tail -1 | tr -dc '0-9')
           fi
@@ -94,6 +101,17 @@ jobs:
       - name: Revalidate
         if: inputs.command == 'revalidate'
         run: uv run nfl-edge agent revalidate --week "$WEEK"
+
+      - name: Load the current simulation and DK salary files
+        if: inputs.command == 'run'
+        run: |
+          uv run nfl-edge storage pull-draws --week "$WEEK"
+          uv run nfl-edge storage pull-salaries --week "$WEEK"
+
+      - name: Refresh DK salaries (DFS also accepts the stored file)
+        if: inputs.command == 'run'
+        continue-on-error: true
+        run: uv run nfl-edge dk-fetch --week "$WEEK"
 
       - name: Run the card
         if: inputs.command == 'run'
