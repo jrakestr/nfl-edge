@@ -1,12 +1,11 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo, useState, type ReactNode } from "react";
-import { GameDrawer } from "@/components/board/GameDrawer";
 import { GameOutcome } from "@/components/board/GameOutcome";
 import { NgsMute } from "@/components/board/NgsMute";
 import { Matchup } from "@/components/board/TeamDot";
 import { WeekScoreboard } from "@/components/board/WeekScoreboard";
-import { MatchupFieldView } from "@/components/games/MatchupFieldView";
 import { GameStrip } from "@/components/shell/GameStrip";
 import { useGamesSelection } from "@/components/shell/GamesSelection";
 import { DataTable } from "@/components/ui/DataTable";
@@ -25,7 +24,12 @@ import type { BoardRow, GameChecks, GameDetail, VerdictPayload } from "@/lib/typ
 import type { DrawerPlayer } from "@/lib/queries/players";
 import { inputsForMatchup, type TeamInput } from "@/lib/team-input";
 import { cn } from "@/lib/utils";
-import { useGameOpen } from "@/components/board/useGameOpen";
+import { useGameDetail, useGameOpen } from "@/components/board/useGameOpen";
+
+const GameDrawer = dynamic(() => import("@/components/board/GameDrawer").then((m) => m.GameDrawer));
+const MatchupFieldView = dynamic(() =>
+  import("@/components/games/MatchupFieldView").then((m) => m.MatchupFieldView),
+);
 
 export { simScore } from "@/lib/implied";
 
@@ -190,9 +194,9 @@ export function GamesList({
   teamInputs?: Record<string, TeamInput>;
   trenchRanks?: Record<string, TrenchTeamRank>;
 }) {
-  const [localOpenId, setLocalOpenId] = useState<string | null>(openGameId);
+  const [localOpenId, setLocalOpenId] = useState<string | null | undefined>(undefined);
   const setGameUrl = useGameOpen();
-  const openId = localOpenId ?? openGameId;
+  const openId = localOpenId === undefined ? openGameId : localOpenId;
   const setOpen = (id: string | null) => {
     setLocalOpenId(id);
     setGameUrl(id);
@@ -312,6 +316,7 @@ export function GamesList({
   }, [ordered, vegasByGame]);
 
   const open = ordered.find((r) => r.game_id === openId) ?? rows.find((r) => r.game_id === openId) ?? null;
+  const openDetail = useGameDetail(open?.game_id ?? null, runId, { id: openGameId, detail: openGameDetail });
   const total = weekTotal ?? rows.length;
   const onSlate = slateCount ?? rows.length;
   return (
@@ -844,7 +849,7 @@ export function GamesList({
         verdict={open ? (verdicts[open.game_id] ?? null) : null}
         checks={open ? (checks[open.game_id] ?? null) : null}
         players={open ? (playersByGame[open.game_id] ?? []) : []}
-        detail={open && open.game_id === openGameId ? openGameDetail : null}
+        detail={openDetail ?? null}
         runCreatedAt={runCreatedAt}
         runId={runId}
         scheduleOnly={!runId}

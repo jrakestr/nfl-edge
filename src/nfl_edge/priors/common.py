@@ -91,6 +91,23 @@ def league_ratio(num: str, den: str) -> pl.Expr:
     return pl.col(num).sum() / pl.col(den).sum()
 
 
+def keep_newest_roster_team(df: pl.DataFrame) -> pl.DataFrame:
+    """One row per player when two teams' latest rosters both list him.
+
+    A bye leaves the old club on an earlier week after a trade. The newer
+    roster week is the club he is on. Rows that tie on that week stay, so a
+    same-week double listing still fails closed instead of picking a team.
+    """
+    if df.is_empty() or "week" not in df.columns:
+        return df
+    top = df.group_by("player_id").agg(pl.col("week").max().alias("_max_week"))
+    return (
+        df.join(top, on="player_id")
+        .filter(pl.col("week") == pl.col("_max_week"))
+        .drop(["week", "_max_week"])
+    )
+
+
 def shrink(value: pl.Expr, n_eff: pl.Expr, target: pl.Expr | float, k: float) -> pl.Expr:
     """Shrink `value` toward `target` with weight n_eff / (n_eff + k). Null/NaN (0/0) -> target."""
     lam = (n_eff / (n_eff + k)).fill_nan(0.0).fill_null(0.0)

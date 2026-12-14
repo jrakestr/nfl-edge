@@ -128,6 +128,195 @@ SUMMARY_RES = {
     "ats": re.compile(r"Beat the Spread\s+Vs Spread\s+(\d+)"),
 }
 
+TABLE_WEEK_RE = re.compile(r"^Week\s+(\d+)(?:\s*\([^)]*\))?\s*:?$", re.IGNORECASE)
+TABLE_COLS = ("game", "kickoff", "sim", "pick", "p(home)", "spread", "total", "ats", "total lean")
+TABLE_KICKOFF_RE = re.compile(r"^\d{1,2}/\d{1,2}\s+\d{1,2}:\d{2}$")
+TABLE_SIM_RE = re.compile(r"^(?P<away>\d+(?:\.\d+)?)\s*[\u2013\u2014\u2212-]\s*(?P<home>\d+(?:\.\d+)?)$")
+
+
+def _norm_signed(s: str) -> str:
+    return (s or "").strip().replace("\u2212", "-").replace("\u2013", "-").replace("\u2014", "-")
+
+
+def table_has_week_headers(text: str) -> bool:
+    return any(TABLE_WEEK_RE.fullmatch(ln.strip()) for ln in (text or "").splitlines() if ln.strip())
+
+
+def is_table_paste(text: str) -> bool:
+    """True when text matches the 9-column summary-table grammar (tabbed or newline-per-cell)."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    for idx, ln in enumerate(lines):
+        if "\t" in ln:
+            parts = tuple(p.strip().lower() for p in ln.split("\t"))
+            if parts == TABLE_COLS:
+                return True
+        if tuple(x.lower() for x in lines[idx : idx + len(TABLE_COLS)]) == TABLE_COLS:
+            return True
+    return False
+
+
+def _parse_table_section(lines: list[str], week: int) -> list[dict]:
+    """Parse one week's non-empty lines from the 9-column summary-table grammar."""
+    if not lines:
+        raise ValueError(f"week {week}: empty table section")
+    n_cols = len(TABLE_COLS)
+    if "\t" in lines[0] and tuple(p.strip().lower() for p in lines[0].split("\t")) == TABLE_COLS:
+        body = lines[1:]
+    elif tuple(x.lower() for x in lines[:n_cols]) == TABLE_COLS:
+        body = lines[n_cols:]
+    else:
+        raise ValueError(f"week {week}: missing expected 9-column table header")
+    if not body:
+        raise ValueError(f"week {week}: table has header but zero game rows")
+
+    raw_rows: list[list[str]] = []
+    if any("\t" in ln for ln in body):
+        for ln in body:
+            parts = [p.strip() for p in ln.split("\t")]
+            if len(parts) != n_cols:
+                raise ValueError(f"week {week}: expected {n_cols} tab columns, got {len(parts)} in {ln!r}")
+            raw_rows.append(parts)
+    else:
+        if len(body) % n_cols != 0:
+            raise ValueError(
+                f"week {week}: {len(body)} cell lines is not a multiple of {n_cols}"
+            )
+        for i in range(0, len(body), n_cols):
+            raw_rows.append(body[i : i + n_cols])
+
+    cards: list[dict] = []
+    for cells in raw_rows:
+        game_s, kickoff_s, sim_s, pick_s, phome_s, spread_s, total_s, ats_s, total_lean_s = cells
+        if "@" not in game_s:
+            raise ValueError(f"week {week}: invalid Game cell {game_s!r}")
+        g_parts = [p.strip() for p in game_s.split("@")]
+        if len(g_parts) != 2 or not g_parts[0] or not g_parts[1]:
+            raise ValueError(f"week {week}: invalid Game cell {game_s!r}")
+        away_raw, home_raw = g_parts
+        where = f"week {week} {away_raw} @ {home_raw}"
+        if not TABLE_KICKOFF_RE.fullmatch(kickoff_s):
+            raise ValueError(f"{where}: invalid Kickoff {kickoff_s!r}")
+        m_sim = TABLE_SIM_RE.fullmatch(sim_s)
+        if m_sim is None:
+            raise ValueError(f"{where}: invalid Sim score {sim_s!r}")
+        sim_away = float(m_sim.group("away"))
+        sim_home = float(m_sim.group("home"))
+        sim_p_home = float(_norm_signed(phome_s))
+        if not (0.0 <= sim_p_home <= 1.0):
+            raise ValueError(f"{where}: P(home) {sim_p_home} outside [0, 1]")
+        spread = float(_norm_signed(spread_s))
+        total = float(_norm_signed(total_s))
+        if total <= 0:
+            raise ValueError(f"{where}: invalid Total {total_s!r}")
+        total_lean = total_lean_s.strip().lower()
+        if total_lean not in ("over", "under", "push"):
+            raise ValueError(f"{where}: invalid Total lean {total_lean_s!r}")
+        cards.append({
+            "away_raw": away_raw,
+            "home_raw": home_raw,
+            "kickoff": kickoff_s,
+            "sim_away": sim_away,
+            "sim_home": sim_home,
+            "pick_raw": pick_s.strip(),
+            "sim_p_home": sim_p_home,
+            "spread": spread,
+            "total": total,
+            "ats_raw": ats_s.strip(),
+            "total_lean": total_lean,
+        })
+    return cards
+
+
+def parse_table(text: str, default_week: int | None = None) -> dict[int, list[dict]]:
+    """Parse one or more weeks in the 9-column summary-table grammar."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    heads = [(i, int(m.group(1))) for i, ln in enumerate(lines) if (m := TABLE_WEEK_RE.fullmatch(ln))]
+    if not heads:
+        if default_week is None:
+            raise ValueError("no 'Week N' header found in table paste; pass --week")
+        return {default_week: _parse_table_section(lines, default_week)}
+    if heads[0][0] > 0:
+        raise ValueError(f"unexpected lines before first Week header: {lines[:heads[0][0]]!r}")
+    out: dict[int, list[dict]] = {}
+    for k, (start, week) in enumerate(heads):
+        end = heads[k + 1][0] if k + 1 < len(heads) else len(lines)
+        if week in out:
+            raise ValueError(f"duplicate Week {week} section in paste")
+        out[week] = _parse_table_section(lines[start + 1 : end], week)
+    return out
+
+
+def build_table_rows(cards: list[dict], schedules: pl.DataFrame, season: int, week: int) -> list[dict]:
+    """Join summary-table cards to raw.schedules, verify invariants, apply finals if present."""
+    sched = {r["game_id"]: r for r in schedules.iter_rows(named=True)} if not schedules.is_empty() else {}
+    by_teams = {(str(r["home_team"]), str(r["away_team"])): r for r in sched.values()}
+    seen: set[tuple[str, str]] = set()
+    rows: list[dict] = []
+    for c in cards:
+        away = map_team_token(c["away_raw"])
+        home = map_team_token(c["home_raw"])
+        where = f"week {week} {away}@{home}"
+        if (away, home) in seen:
+            raise ValueError(f"{where}: duplicate game in paste")
+        seen.add((away, home))
+        s = by_teams.get((home, away))
+        if s is None:
+            raise UnmatchedGame(f"paste game {c['away_raw']} @ {c['home_raw']} not in week schedule")
+        pick = map_team_token(c["pick_raw"])
+        if pick not in (home, away):
+            raise UnmatchedGame(f"{where}: pick {c['pick_raw']!r} is neither {away} nor {home}")
+        sim_home, sim_away = c["sim_home"], c["sim_away"]
+        if (sim_home > sim_away and pick != home) or (sim_away > sim_home and pick != away):
+            raise ValueError(f"{where}: pick {pick} contradicts sim {sim_away}-{sim_home}")
+        ats = "push" if c["ats_raw"].lower() == "push" else map_team_token(c["ats_raw"])
+        if ats not in (home, away, "push"):
+            raise UnmatchedGame(f"{where}: ATS {c['ats_raw']!r} is neither {away}, {home}, nor push")
+        sim_total = round(sim_home + sim_away, 1)
+        sim_margin = round(sim_home - sim_away, 1)
+        edge_spread = round(sim_margin + c["spread"], 1)
+        edge_total = round(sim_total - c["total"], 1)
+        if (edge_spread > 0.15 and ats != home) or (edge_spread < -0.15 and ats != away):
+            raise ValueError(f"{where}: ATS {ats} contradicts edge_spread {edge_spread}")
+        tl = c["total_lean"]
+        if (edge_total > 0.15 and tl != "over") or (edge_total < -0.15 and tl != "under"):
+            raise ValueError(f"{where}: Total lean {tl} contradicts edge_total {edge_total}")
+        rows.append({
+            "game_id": s["game_id"],
+            "season": season,
+            "week": week,
+            "gameday": _as_date(s["gameday"]).isoformat(),
+            "gametime": str(s["gametime"]),
+            "away_team": away,
+            "home_team": home,
+            "source": SOURCE,
+            "market_spread_home": _f1(c["spread"]),
+            "market_total": _f1(c["total"]),
+            "market_ml_home": "",
+            "market_ml_away": "",
+            "market_p_home_novig": "",
+            "sim_home_pts": _f1(sim_home),
+            "sim_away_pts": _f1(sim_away),
+            "sim_total": _f1(sim_total),
+            "sim_margin_home": _f1(sim_margin),
+            "sim_p_home_win": _f4(c["sim_p_home"]),
+            "sim_pick_winner": pick,
+            "sim_ats_lean": ats,
+            "sim_total_lean": tl,
+            "edge_spread_home": _f1(edge_spread),
+            "edge_total": _f1(edge_total),
+            "edge_ml_home": "",
+            "status": "pending",
+            "actual_home_pts": "",
+            "actual_away_pts": "",
+            "actual_margin_home": "",
+            "actual_total": "",
+            "actual_winner": "",
+            "pick_winner_result": "",
+            "margin_within_7": "",
+            "ats_result": "",
+        })
+    return apply_actuals(rows, schedules)
+
 
 def _page_card(block: list[str], away: str, home: str, week: int) -> dict:
     """One game block of the current page grammar -> a parse_cards-shaped card plus site flags."""
@@ -384,8 +573,10 @@ def _to_db_frame(rows: list[dict]) -> pl.DataFrame:
         d: dict = {}
         for k in COLS:
             v = r.get(k, "")
-            if k in ("season", "week", "market_ml_home", "market_ml_away"):
+            if k in ("season", "week"):
                 d[k] = int(v)
+            elif k in ("market_ml_home", "market_ml_away"):
+                d[k] = None if v == "" else int(v)
             elif k in ("market_spread_home", "market_total", "market_p_home_novig",
                        "sim_home_pts", "sim_away_pts", "sim_total", "sim_margin_home",
                        "sim_p_home_win", "edge_spread_home", "edge_total", "edge_ml_home",
@@ -397,7 +588,36 @@ def _to_db_frame(rows: list[dict]) -> pl.DataFrame:
             else:
                 d[k] = None if v == "" else str(v)
         recs.append(d)
-    return pl.DataFrame(recs) if recs else pl.DataFrame(schema={k: pl.Utf8 for k in COLS})
+    return (
+        pl.DataFrame(recs, infer_schema_length=None)
+        if recs
+        else pl.DataFrame(schema={k: pl.Utf8 for k in COLS})
+    )
+
+
+def run_table(season: int, path: Path, week: int | None = None) -> list[dict]:
+    """Parse a summary-table paste, write CSV(s), upsert raw.external_games. Fail closed."""
+    from ..db import upsert
+
+    parsed = parse_table(Path(path).read_text(), default_week=week)
+    if week is not None:
+        if week not in parsed:
+            raise ValueError(f"week {week} is not in the paste (has {sorted(parsed)})")
+        parsed = {week: parsed[week]}
+    built: dict[int, list[dict]] = {}
+    for w, cards in sorted(parsed.items()):
+        built[w] = build_table_rows(cards, load_schedules(season, w), season, w)
+    out = []
+    for w, rows in built.items():
+        backup_csv(csv_path(season, w))
+        csv_out = write_csv(rows, csv_path(season, w))
+        n = upsert(_to_db_frame(rows), "raw.external_games", ["source", "game_id"])
+        fin = [r for r in rows if r["status"] == "final"]
+        out.append({
+            "season": season, "week": w, "rows": len(rows), "written": n, "final": len(fin),
+            "csv": str(csv_out),
+        })
+    return out
 
 
 def run(season: int, week: int, path: Path, schedules: pl.DataFrame | None = None) -> dict:

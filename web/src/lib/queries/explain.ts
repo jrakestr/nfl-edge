@@ -100,7 +100,11 @@ export async function explainPayload(runId: string, gameId: string): Promise<Exp
     left join raw.players hl on hl.gsis_id = h.qb_lookback_id
     left join raw.players aws on aws.gsis_id = a.qb_starter_id
     left join raw.players awl on awl.gsis_id = a.qb_lookback_id
-    left join model.market_lines_latest l on l.game_id = p.game_id
+    left join (
+      select game_id, total_line, spread_line, captured_at
+      from model.market_lines_latest
+      where game_id = ${gameId}
+    ) l on l.game_id = p.game_id
     where p.run_id = ${runId}::uuid and p.game_id = ${gameId}
     limit 1`;
   const r = rows[0] as Record<string, unknown> | undefined;

@@ -1,0 +1,129 @@
+Week 10 (pending):
+
+Game	Kickoff	Sim	Pick	P(home)	Spread	Total	ATS	Total lean
+WAS @ NYG
+11/12 20:15
+20.4–26.0
+NYG
+0.681
+−2.5
+41.5
+NYG
+over
+NE @ DET
+11/15 09:30
+23.5–32.1
+DET
+0.693
+−2.5
+51.5
+DET
+over
+KC @ ATL
+11/15 13:00
+25.0–22.4
+KC
+0.407
++3.5
+45.5
+ATL
+over
+HOU @ CLE
+11/15 13:00
+21.3–23.6
+CLE
+0.564
++4.5
+39.5
+CLE
+over
+MIN @ GB
+11/15 13:00
+16.0–24.0
+GB
+0.743
+−4.5
+41.5
+GB
+under
+JAX @ TEN
+11/15 13:00
+25.9–18.2
+JAX
+0.279
++10.5
+46.5
+TEN
+under
+MIA @ IND
+11/15 13:00
+19.6–24.4
+IND
+0.629
+−2.5
+40.5
+IND
+over
+CAR @ NO
+11/15 13:00
+25.5–23.4
+CAR
+0.450
+−1.5
+47.5
+CAR
+over
+BUF @ NYJ
+11/15 13:00
+26.4–24.9
+BUF
+0.486
++8.5
+50.5
+NYJ
+over
+SEA @ LV
+11/15 16:05
+29.3–23.9
+SEA
+0.357
++3.5
+43.5
+SEA
+over
+LA @ ARI
+11/15 16:05
+24.7–25.7
+ARI
+0.536
++9.5
+40.5
+ARI
+over
+SF @ DAL
+11/15 16:25
+28.0–25.4
+SF
+0.407
++3.5
+55.5
+DAL
+under
+PIT @ CIN
+11/15 20:20
+26.1–29.0
+CIN
+0.607
+−3.5
+48.5
+PIT
+over
+LAC @ BAL
+11/16 20:15
+22.2–20.3
+LAC
+0.421
+−5.5
+38.5
+LAC
+over

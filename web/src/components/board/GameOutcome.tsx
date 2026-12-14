@@ -37,9 +37,19 @@ function MarketLine({ name, market }: { name: string; market: GradedMarket | nul
   );
 }
 
-/** Final score + model deltas, or "In progress". Replaces the live pick. */
+/** Final score + model deltas, the running score, or "In progress". Replaces the live pick. */
 export function GameOutcome({ row, compact = false }: { row: BoardRow; compact?: boolean }) {
   if (!row.is_final) {
+    if (row.away_score != null && row.home_score != null) {
+      return (
+        <p className="t-body" data-game-state="in-progress">
+          <span className="font-semibold text-foreground">
+            {row.away} {row.away_score} – {row.home} {row.home_score}
+          </span>
+          <span className="t-caption text-muted-foreground"> Live</span>
+        </p>
+      );
+    }
     return (
       <p className="t-body" data-game-state="in-progress">
         In progress

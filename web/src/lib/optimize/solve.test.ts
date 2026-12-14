@@ -443,6 +443,7 @@ describe("require stack and forced-in", () => {
         stackN: 0,
         bringBack: 0,
         noQbVsDst: false,
+        noRbVsDst: false,
         locks: ["gof", "coo", "pac", "wor", "sha", "moe", "and", "lac"],
       }),
     ).rejects.toThrow(/Generated 1 of 5 lineups/);
@@ -514,3 +515,208 @@ function lineupsToDfs(lineups: { lineup_id: string; salary_used: number; stack: 
     players: lu.players.map((p) => ({ slot: p.slot, name: p.name, dk_id: p.dk_id })),
   }));
 }
+
+describe("strategic optimizer v2 controls & CI perf", () => {
+  it("blocks RB vs opposing DST, caps maxPerGame, and caps maxLineupOwn in Classic & Showdown", async () => {
+    // High-projection RB+opposing DST pair (gib on DET + nos on NO) should not coexist
+    const withGames = CLASSIC.map((pl) => ({
+      ...pl,
+      game_id: `2026_08_${[pl.team, pl.opponent ?? ""].sort().join("_")}`,
+      proj_own: pl.player_dk_id === "saq" || pl.player_dk_id === "jef" ? 0.35 : 0.1,
+    }));
+    const lineups = await solveClassic(withGames, {
+      ...DEFAULT_CLASSIC,
+      lineups: 2,
+      minSalary: 0,
+      noRbVsDst: true,
+      maxPerGame: 3,
+      maxLineupOwn: 130,
+    });
+    expect(lineups).toHaveLength(2);
+    const byDk = new Map(withGames.map((pl) => [pl.player_dk_id, pl]));
+    for (const lu of lineups) {
+      const teams = lu.players.map((pl) => byDk.get(pl.dk_id)!);
+      for (const rb of teams.filter((pl) => pl.position === "RB")) {
+        expect(teams.some((pl) => pl.position === "DST" && pl.team === rb.opponent)).toBe(false);
+      }
+      const perGame = new Map<string, number>();
+      for (const pl of teams) {
+        if (pl.game_id) perGame.set(pl.game_id, (perGame.get(pl.game_id) ?? 0) + 1);
+      }
+      expect(Math.max(...perGame.values())).toBeLessThanOrEqual(3);
+      expect(lu.ownership_sum ?? 0).toBeLessThanOrEqual(1.3001);
+    }
+
+    const sdLineups = await solveShowdown(SHOWDOWN, {
+      ...DEFAULT_SHOWDOWN,
+      lineups: 1,
+      salaryCap: 50000,
+      maxLineupOwn: 65,
+    });
+    expect(sdLineups[0]!.ownership_sum ?? 0).toBeLessThanOrEqual(0.6501);
+  });
+
+  it("applies leverageWeight and linear stack-anchored corrWeight via pairs", async () => {
+    const chalk = { ...p("chalk", "Chalk WR", "WR", "DET", "NO", 5000, 15), proj_own: 0.45, p90: 18 };
+    const sneak = { ...p("sneak", "Sneak WR", "WR", "DET", "NO", 5000, 15), proj_own: 0.03, p90: 25 };
+    const levCtrl = { ...DEFAULT_CLASSIC, leverageWeight: 1 };
+    expect(playerObjective(sneak, levCtrl, "classic")).toBeGreaterThan(
+      playerObjective(chalk, levCtrl, "classic"),
+    );
+
+    const poolWithCorr = CLASSIC.map((pl) => ({ ...pl, player_id: `gsis-${pl.player_dk_id}` }));
+    const pairs = [
+      { player_id_a: "gsis-gof", player_id_b: "gsis-jam", corr_dk: 0.55 },
+      { player_id_a: "gsis-gof", player_id_b: "gsis-ola", corr_dk: 0.35 },
+    ];
+    const lineups = await solveClassic(
+      poolWithCorr,
+      {
+        ...DEFAULT_CLASSIC,
+        lineups: 1,
+        minSalary: 0,
+        locks: ["gof"],
+        corrWeight: 2,
+      },
+      () => 0,
+      "classic",
+      pairs,
+    );
+    expect(ids(lineups[0]!).has("jam")).toBe(true);
+  });
+
+  it("round-trips strategic v2 controls in URL and reverts to baseline when NEXT_PUBLIC_OPTIMIZER_V2=0", async () => {
+    const v2State: SolveControls = {
+      ...classicBaseline(),
+      noRbVsDst: false,
+      maxPerGame: 4,
+      maxLineupOwn: 135,
+      leverageWeight: 0.5,
+      corrWeight: 0.75,
+    };
+    const sp = applySolveControls(v2State, new URLSearchParams(), false);
+    expect(sp.get("noRbDst")).toBe("0");
+    expect(sp.get("maxGame")).toBe("4");
+    expect(sp.get("maxOwn")).toBe("135");
+    expect(sp.get("lev")).toBe("0.5");
+    expect(sp.get("corrW")).toBe("0.75");
+    expect(parseSolveControls(sp, false)).toEqual(v2State);
+
+    vi.stubEnv("NEXT_PUBLIC_OPTIMIZER_V2", "0");
+    try {
+      const parsedOff = parseSolveControls(sp, false);
+      expect(parsedOff.noRbVsDst).toBe(false);
+      expect(parsedOff.maxPerGame).toBeUndefined();
+      expect(parsedOff.maxLineupOwn).toBeUndefined();
+      expect(parsedOff.leverageWeight).toBeUndefined();
+      expect(parsedOff.corrWeight).toBeUndefined();
+
+      // With flag off, locked RB vs opposing DST is ignored (baseline behavior)
+      expect(
+        classicForcedInError(CLASSIC, {
+          ...DEFAULT_CLASSIC,
+          noQbVsDst: false,
+          noRbVsDst: true,
+          locks: ["pac", "lac"],
+        }),
+      ).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("solves 20 constrained Classic lineups with scripts + v2 guardrails + corrWeight in under 2000ms", async () => {
+    const teams: [string, string][] = [
+      ["BUF", "BAL"],
+      ["CIN", "TEN"],
+      ["DET", "NO"],
+      ["KC", "LAC"],
+      ["PHI", "DAL"],
+      ["SF", "SEA"],
+    ];
+    const perfPool: OptPlayer[] = [];
+    const pairs = [];
+    for (let g = 0; g < teams.length; g++) {
+      const [away, home] = teams[g]!;
+      const gid = `2026_09_${away}_${home}`;
+      for (const [tm, opp] of [
+        [away, home],
+        [home, away],
+      ] as const) {
+        const qbId = `${tm}_qb`;
+        perfPool.push({
+          ...p(qbId, `${tm} QB`, "QB", tm, opp, 6200 + g * 200, 20.5 - g * 0.4),
+          player_id: `p_${qbId}`,
+          game_id: gid,
+          proj_own: 0.12,
+        });
+        for (let r = 1; r <= 2; r++) {
+          perfPool.push({
+            ...p(`${tm}_rb${r}`, `${tm} RB${r}`, "RB", tm, opp, 5200 + r * 700, 14.5 - r * 1.5 - g * 0.2),
+            player_id: `p_${tm}_rb${r}`,
+            game_id: gid,
+            proj_own: 0.14 - r * 0.03,
+          });
+        }
+        for (let w = 1; w <= 3; w++) {
+          const wrId = `${tm}_wr${w}`;
+          perfPool.push({
+            ...p(wrId, `${tm} WR${w}`, "WR", tm, opp, 4300 + (4 - w) * 900, 16.0 - w * 2.0 - g * 0.2),
+            player_id: `p_${wrId}`,
+            game_id: gid,
+            proj_own: 0.15 - w * 0.03,
+          });
+          pairs.push({ player_id_a: `p_${qbId}`, player_id_b: `p_${wrId}`, corr_dk: 0.48 - w * 0.08 });
+        }
+        const teId = `${tm}_te`;
+        perfPool.push({
+          ...p(teId, `${tm} TE`, "TE", tm, opp, 3900 + g * 150, 10.5 - g * 0.2),
+          player_id: `p_${teId}`,
+          game_id: gid,
+          proj_own: 0.08,
+        });
+        pairs.push({ player_id_a: `p_${qbId}`, player_id_b: `p_${teId}`, corr_dk: 0.32 });
+        perfPool.push({
+          ...p(`${tm}_dst`, `${tm} DST`, "DST", tm, opp, 2700 + g * 100, 7.8 - g * 0.1),
+          player_id: `p_${tm}_dst`,
+          game_id: gid,
+          proj_own: 0.06,
+        });
+      }
+    }
+
+    const t0 = performance.now();
+    const lineups = await solveClassic(
+      perfPool,
+      {
+        ...DEFAULT_CLASSIC,
+        lineups: 20,
+        minSalary: 44000,
+        maxExposure: 60,
+        noRbVsDst: true,
+        maxPerGame: 4,
+        maxLineupOwn: 135,
+        leverageWeight: 0.4,
+        corrWeight: 0.5,
+        gameScripts: [
+          { gameId: "2026_09_BUF_BAL", script: "shootout", team: "BAL", hard: true },
+          { gameId: "2026_09_CIN_TEN", script: "control", team: "CIN", hard: false },
+        ],
+      },
+      () => 0,
+      "classic",
+      pairs,
+    );
+    const elapsedMs = performance.now() - t0;
+    expect(lineups).toHaveLength(20);
+    expect(elapsedMs).toBeLessThan(2000);
+    const byDk = new Map(perfPool.map((pl) => [pl.player_dk_id, pl]));
+    for (const lu of lineups) {
+      expect(lu.ownership_sum ?? 0).toBeLessThanOrEqual(1.3501);
+      const picked = lu.players.map((pl) => byDk.get(pl.dk_id)!);
+      for (const rb of picked.filter((pl) => pl.position === "RB")) {
+        expect(picked.some((pl) => pl.position === "DST" && pl.team === rb.opponent)).toBe(false);
+      }
+    }
+  });
+});

@@ -1,6 +1,9 @@
+import { cached } from "@/lib/cache";
 import { sql } from "@/lib/db";
+import { entryCap, parsePayoutHtml, payoutForPlace, prizesForScores, type PayoutBand } from "@/lib/dk-payouts";
 import type {
   ContestPlayer,
+  ContestStake,
   ReviewContest,
   ReviewData,
   ReviewEntry,
@@ -49,7 +52,7 @@ export async function latestGradedWeek(season: number, site: string): Promise<nu
 export async function slateContests(slateId: string): Promise<ReviewContest[]> {
   const rows = await sql()`
     select contest_key::text as contest_key, contest_name, entries, places_paid,
-           top1_score::float8 as top1_score, cash_score::float8 as cash_score
+           top1_rank, top1_score::float8 as top1_score, cash_score::float8 as cash_score
     from raw.dk_contests
     where slate_id = ${slateId}
     order by entries desc, contest_key`;
@@ -59,8 +62,89 @@ export async function slateContests(slateId: string): Promise<ReviewContest[]> {
     entries: Number(r.entries),
     placesPaid: num(r.places_paid),
     top1Score: num(r.top1_score),
+    top1Rank: num(r.top1_rank),
     cashScore: num(r.cash_score),
   }));
+}
+
+/** Place a score would have taken: one more than the number of entries that scored higher. */
+export async function scorePlace(contestKey: number, score: number): Promise<number | null> {
+  const rows = await sql()`
+    select count(*) filter (where points > ${score})::int + 1 as place,
+           count(*)::int as n
+    from raw.dk_contest_entries
+    where contest_key = ${contestKey} and points is not null`;
+  const n = Number(rows[0]?.n ?? 0);
+  return n > 0 ? Number(rows[0]?.place) : null;
+}
+
+async function fieldScores(contestKey: number): Promise<number[]> {
+  const rows = await sql()`
+    select points::float8 as points
+    from raw.dk_contest_entries
+    where contest_key = ${contestKey} and points is not null`;
+  return rows.map((r) => Number(r.points));
+}
+
+async function contestEntryFee(contestKey: number): Promise<number | null> {
+  const rows = await sql()`
+    select min(entry_fee)::float8 as lo, max(entry_fee)::float8 as hi
+    from raw.dk_entry_history
+    where contest_key = ${contestKey} and entry_fee is not null`;
+  const lo = num(rows[0]?.lo);
+  const hi = num(rows[0]?.hi);
+  if (lo == null || hi == null || lo !== hi) return null;
+  return lo;
+}
+
+/** Prize chart from the contest page. Null when DraftKings does not return one. */
+/** Payout charts are fixed once a contest posts; a null (fetch failed) is retried next request. */
+async function contestPayouts(contestKey: number): Promise<PayoutBand[] | null> {
+  return cached(["contestPayouts", contestKey], () => fetchContestPayouts(contestKey), {
+    tags: [`contest:${contestKey}`],
+    revalidate: 86400,
+  });
+}
+
+async function fetchContestPayouts(contestKey: number): Promise<PayoutBand[] | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(`https://www.draftkings.com/contest/detailspop?contestId=${contestKey}`, {
+      signal: ctrl.signal,
+      headers: { "user-agent": "nfl-edge" },
+    });
+    if (!res.ok) return null;
+    const bands = parsePayoutHtml(await res.text());
+    return bands.length ? bands : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function contestStake(
+  contest: ReviewContest,
+  scores: number[],
+): Promise<ContestStake | null> {
+  const [bands, field, fee] = await Promise.all([
+    contestPayouts(contest.key),
+    fieldScores(contest.key),
+    contestEntryFee(contest.key),
+  ]);
+  if (!bands || field.length === 0) return null;
+  const cap = entryCap(contest.name);
+  const entryCost = fee != null && cap != null ? Math.round(fee * cap * 100) / 100 : null;
+  const prizes = prizesForScores(scores, field, bands);
+  return {
+    prizes,
+    entryFee: fee,
+    maxEntries: cap,
+    entryCost,
+    net: entryCost == null ? null : Math.round((prizes - entryCost) * 100) / 100,
+    top1Prize: contest.top1Rank == null ? null : payoutForPlace(bands, contest.top1Rank),
+  };
 }
 
 export async function contestPlayers(contestKey: number): Promise<ContestPlayer[]> {
@@ -225,6 +309,15 @@ export async function slateReview(args: {
     reviewLineups(run.runId, args.site, args.slateId, ids),
     contest ? contestPlayers(contest.key) : Promise.resolve([] as ContestPlayer[]),
   ]);
+  const best = lineups.reduce<number | null>(
+    (m, l) => (l.actual == null ? m : m == null ? l.actual : Math.max(m, l.actual)),
+    null,
+  );
+  const scores = lineups.flatMap((l) => (l.actual == null ? [] : [l.actual]));
+  const [bestPlace, stake] = await Promise.all([
+    contest && best != null ? scorePlace(contest.key, best) : Promise.resolve(null),
+    contest && scores.length ? contestStake(contest, scores) : Promise.resolve(null),
+  ]);
   return {
     week: args.week,
     site: args.site,
@@ -236,5 +329,7 @@ export async function slateReview(args: {
     contests,
     contest,
     contestPlayers: players,
+    bestPlace,
+    stake,
   };
 }

@@ -1,3 +1,5 @@
+import { isOptimizerV2Enabled } from "@/lib/config";
+import { isStanceHard } from "./game-script";
 import type { Constraint } from "./glpk";
 import { teamOpponents } from "./pool";
 import {
@@ -52,6 +54,31 @@ function usd(n: number): string {
   return `$${n.toLocaleString("en-US")}`;
 }
 
+/** Single-option Hard script slots that cannot be excluded mid-loop without causing infeasibility. */
+export function scriptExemptIds(
+  players: OptPlayer[],
+  controls: SolveControls,
+  showdown: boolean,
+): Set<string> {
+  const exempt = new Set<string>();
+  if (showdown) return exempt;
+  const exclSet = new Set(controls.excludes);
+  const avail = players.filter((p) => !exclSet.has(p.player_dk_id));
+  for (const stance of controls.gameScripts ?? []) {
+    if (!isStanceHard(stance, controls.scriptMode)) continue;
+    const gp = avail.filter((p) => p.game_id === stance.gameId);
+    if (stance.script === "shootout") {
+      const qbs = gp.filter((p) => p.position === "QB" && (!stance.team || p.team === stance.team));
+      if (qbs.length === 1) exempt.add(qbs[0]!.player_dk_id);
+    } else if (stance.script === "control") {
+      const leadTeam = stance.team || gp[0]?.team;
+      const rbs = gp.filter((p) => p.team === leadTeam && p.position === "RB");
+      if (rbs.length === 1) exempt.add(rbs[0]!.player_dk_id);
+    }
+  }
+  return exempt;
+}
+
 /** Locks, plus the stacked group when requireStack is on and the group has 2+ pool members. */
 export function forcedInPlayers(players: OptPlayer[], controls: SolveControls): OptPlayer[] {
   const want = new Set(controls.locks);
@@ -62,41 +89,182 @@ export function forcedInPlayers(players: OptPlayer[], controls: SolveControls): 
   return players.filter((p) => want.has(p.player_dk_id));
 }
 
-/** Plain-language conflict for an impossible classic pick set. Null if the set can be built. */
+function gameLabel(gid: string): string {
+  const parts = gid.split("_");
+  return parts.length >= 4 ? `${parts[2]} @ ${parts[3]}` : gid;
+}
+
+/** Plain-language conflict(s) for an impossible classic pick set. Null if the set can be built. */
 export function classicForcedInError(players: OptPlayer[], controls: SolveControls): string | null {
+  const errors: string[] = [];
   const stances = controls.gameScripts ?? [];
-  const shootouts = stances.filter((s) => s.script === "shootout");
-  if (shootouts.length > 1) {
-    return `${shootouts.length} shootout game stacks selected; a classic lineup has 1 quarterback so pick 1 shootout game`;
+  const exclSet = new Set(controls.excludes);
+  const avail = players.filter((p) => !exclSet.has(p.player_dk_id));
+  const hardShootouts = stances.filter(
+    (s) => s.script === "shootout" && isStanceHard(s, controls.scriptMode),
+  );
+  if (hardShootouts.length > 1) {
+    errors.push(
+      `${hardShootouts.length} shootout game stacks selected; a classic lineup has 1 quarterback so pick 1 shootout game`,
+    );
   }
   const forced = forcedInPlayers(players, controls);
   const qbs = forced.filter((p) => p.position === "QB").length;
-  if (qbs > 1) return `${qbs} quarterbacks selected; a classic lineup has room for 1`;
-  if (shootouts.length === 1 && qbs === 1) {
-    const sh = shootouts[0]!;
-    const lockedQb = forced.find((p) => p.position === "QB")!;
-    if (lockedQb.game_id && lockedQb.game_id !== sh.gameId) {
-      return `${lockedQb.name} (${lockedQb.team}) is locked at QB, which conflicts with the ${sh.gameId.split("_").slice(2).join(" @ ")} shootout stack`;
+  if (qbs > 1) errors.push(`${qbs} quarterbacks selected; a classic lineup has room for 1`);
+  if (hardShootouts.length === 1) {
+    const sh = hardShootouts[0]!;
+    const minStack = Math.max(controls.stackN, 2);
+    const minBring = Math.max(controls.bringBack, 1);
+    if (qbs === 1) {
+      const lockedQb = forced.find((p) => p.position === "QB")!;
+      if (lockedQb.game_id && lockedQb.game_id !== sh.gameId) {
+        errors.push(
+          `${lockedQb.name} (${lockedQb.team}) is locked at QB, which conflicts with the ${gameLabel(sh.gameId)} shootout stack`,
+        );
+      } else if (sh.team && lockedQb.team !== sh.team) {
+        errors.push(
+          `${lockedQb.name} (${lockedQb.team}) is locked at QB, which conflicts with the ${sh.team} shootout stack`,
+        );
+      } else {
+        const wrTeCount = avail.filter(
+          (p) =>
+            p.game_id === sh.gameId &&
+            p.team === lockedQb.team &&
+            (p.position === "WR" || p.position === "TE"),
+        ).length;
+        if (wrTeCount < minStack) {
+          errors.push(
+            `${lockedQb.team} only has ${wrTeCount} WR/TE available in the pool (Hard Shootout needs ${minStack}); switch to Soft mode or widen filters`,
+          );
+        }
+        const oppSkillCount = avail.filter(
+          (p) =>
+            p.game_id === sh.gameId &&
+            p.team !== lockedQb.team &&
+            p.position !== "QB" &&
+            p.position !== "DST",
+        ).length;
+        if (oppSkillCount < minBring) {
+          errors.push(
+            `${gameLabel(sh.gameId)} only has ${oppSkillCount} opposing skill player available for ${lockedQb.team} bring-back (needs ${minBring})`,
+          );
+        }
+      }
+    } else if (qbs === 0) {
+      const gamePlayers = avail.filter((p) => p.game_id === sh.gameId);
+      const qbCandidates = gamePlayers.filter(
+        (p) => p.position === "QB" && (!sh.team || p.team === sh.team),
+      );
+      if (qbCandidates.length === 0) {
+        errors.push(
+          `No QB available in ${gameLabel(sh.gameId)}${sh.team ? ` (${sh.team})` : ""} for Hard Shootout stack`,
+        );
+      } else {
+        const qbTeams = [...new Set(qbCandidates.map((p) => p.team))];
+        const viable = qbTeams.some((tm) => {
+          const wrTe = gamePlayers.filter(
+            (p) => p.team === tm && (p.position === "WR" || p.position === "TE"),
+          ).length;
+          const bring = gamePlayers.filter(
+            (p) => p.team !== tm && p.position !== "QB" && p.position !== "DST",
+          ).length;
+          return wrTe >= minStack && bring >= minBring;
+        });
+        if (!viable) {
+          const firstTm = qbTeams[0]!;
+          const wrTe = gamePlayers.filter(
+            (p) => p.team === firstTm && (p.position === "WR" || p.position === "TE"),
+          ).length;
+          errors.push(
+            `${firstTm} only has ${wrTe} WR/TE available in the pool for a ${minStack}-player Hard Shootout stack; switch to Soft mode or adjust stack size`,
+          );
+        }
+      }
     }
-    if (sh.team && lockedQb.team !== sh.team) {
-      return `${lockedQb.name} (${lockedQb.team}) is locked at QB, which conflicts with the ${sh.team} shootout stack`;
+  }
+  const hardControls = stances.filter(
+    (s) => s.script === "control" && isStanceHard(s, controls.scriptMode),
+  );
+  if (hardControls.length > 0) {
+    const rbMax = posRange("RB", controls).hi;
+    const hardCtrlTeams = new Set<string>();
+    for (const st of hardControls) {
+      const gp = avail.filter((p) => p.game_id === st.gameId);
+      const leadTeam = st.team || gp[0]?.team || "";
+      if (leadTeam) hardCtrlTeams.add(`${st.gameId}::${leadTeam}`);
+      const rbs = gp.filter((p) => p.team === leadTeam && p.position === "RB").length;
+      if (rbs === 0) {
+        errors.push(
+          `${leadTeam || gameLabel(st.gameId)} has no RB available for Hard Control (${gameLabel(st.gameId)})`,
+        );
+      }
+    }
+    const extraLockedRbs = forced.filter(
+      (p) => p.position === "RB" && !hardCtrlTeams.has(`${p.game_id ?? ""}::${p.team}`),
+    ).length;
+    const neededRbs = hardControls.length + extraLockedRbs;
+    if (neededRbs > rbMax) {
+      errors.push(
+        `${hardControls.length} Hard Control script${hardControls.length === 1 ? "" : "s"}${extraLockedRbs ? ` plus ${extraLockedRbs} locked RB` : ""} require ${neededRbs} RBs, exceeding the ${rbMax}-RB limit; switch Control games to Soft mode`,
+      );
+    }
+  }
+  for (const sh of hardShootouts) {
+    const clash = stances.find(
+      (s) =>
+        s.gameId === sh.gameId &&
+        (s.script === "fade" || s.script === "grind") &&
+        isStanceHard(s, controls.scriptMode),
+    );
+    if (clash) {
+      errors.push(
+        `${gameLabel(sh.gameId)} cannot be both Hard Shootout and Hard ${clash.script}`,
+      );
     }
   }
   const dsts = forced.filter((p) => p.position === "DST").length;
-  if (dsts > 1) return `${dsts} defenses selected; a classic lineup has room for 1`;
-  if (forced.length > 9) return `${forced.length} players selected; a classic lineup has room for 9`;
+  if (dsts > 1) errors.push(`${dsts} defenses selected; a classic lineup has room for 1`);
+  if (forced.length > 9) errors.push(`${forced.length} players selected; a classic lineup has room for 9`);
   const sal = forced.reduce((s, p) => s + p.salary, 0);
   if (sal > controls.salaryCap) {
-    return `Forced-in players cost ${usd(sal)}; the cap is ${usd(controls.salaryCap)}`;
+    errors.push(`Forced-in players cost ${usd(sal)}; the cap is ${usd(controls.salaryCap)}`);
   }
   for (const pos of ["RB", "WR", "TE"] as FlexPos[]) {
     const n = forced.filter((p) => p.position === pos).length;
     const { hi } = posRange(pos, controls);
-    if (n > hi) return `${n} ${SKILL_WORD[pos]} selected; a classic lineup has room for ${hi}`;
+    if (n > hi) errors.push(`${n} ${SKILL_WORD[pos]} selected; a classic lineup has room for ${hi}`);
   }
   const skill = forced.filter((p) => p.position === "RB" || p.position === "WR" || p.position === "TE").length;
-  if (skill > 7) return `${skill} skill players selected; a classic lineup has room for 7`;
-  return null;
+  if (skill > 7) errors.push(`${skill} skill players selected; a classic lineup has room for 7`);
+
+  if (isOptimizerV2Enabled() && controls.noRbVsDst) {
+    const opp = teamOpponents(players);
+    for (const rb of forced.filter((p) => p.position === "RB")) {
+      const oppTeam = opp.get(rb.team);
+      if (!oppTeam) continue;
+      const oppDst = forced.find((p) => p.position === "DST" && p.team === oppTeam);
+      if (oppDst) {
+        errors.push(
+          `${rb.name} (${rb.team}) conflicts with locked ${oppDst.name} (${oppDst.team}) while No RB vs opposing DST is on`,
+        );
+      }
+    }
+  }
+  if (isOptimizerV2Enabled() && controls.maxPerGame != null && controls.maxPerGame > 0) {
+    const byGame = new Map<string, number>();
+    for (const p of forced) {
+      if (!p.game_id) continue;
+      byGame.set(p.game_id, (byGame.get(p.game_id) ?? 0) + 1);
+    }
+    for (const [gid, count] of byGame) {
+      if (count > controls.maxPerGame) {
+        errors.push(
+          `${count} forced-in players from ${gameLabel(gid)} exceed Max ${controls.maxPerGame} per game`,
+        );
+      }
+    }
+  }
+  return errors.length ? errors.join(". ") : null;
 }
 
 export function classicConstraints(
@@ -184,6 +352,53 @@ export function classicConstraints(
     }
   }
 
+  if (isOptimizerV2Enabled() && controls.noRbVsDst) {
+    for (const team of teams) {
+      const oppTeam = opp.get(team);
+      if (!oppTeam) continue;
+      const rbIdx = players
+        .map((p, i) => (p.position === "RB" && p.team === team ? i : -1))
+        .filter((i) => i >= 0);
+      const dst = players
+        .map((p, i) => (p.position === "DST" && p.team === oppTeam ? i : -1))
+        .filter((i) => i >= 0);
+      if (rbIdx.length && dst.length) {
+        constraints.push({
+          name: `rbdst_${team}`,
+          vars: [...vars(rbIdx, 1), ...vars(dst, 1)],
+          bound: { kind: "up", val: 1 },
+        });
+      }
+    }
+  }
+
+  if (isOptimizerV2Enabled() && controls.maxPerGame != null && controls.maxPerGame > 0) {
+    const byGame = new Map<string, number[]>();
+    for (let i = 0; i < n; i++) {
+      const gid = players[i]!.game_id;
+      if (!gid) continue;
+      const list = byGame.get(gid) ?? [];
+      list.push(i);
+      byGame.set(gid, list);
+    }
+    for (const [gid, idxs] of byGame) {
+      if (idxs.length <= controls.maxPerGame) continue;
+      constraints.push({
+        name: `maxgame_${gid}`,
+        vars: vars(idxs),
+        bound: { kind: "up", val: controls.maxPerGame },
+      });
+    }
+  }
+
+  if (isOptimizerV2Enabled() && controls.maxLineupOwn != null && controls.maxLineupOwn > 0) {
+    constraints.push({
+      name: "max_own",
+      vars: players.map((p, i) => ({ name: x(i), coef: (p.proj_own ?? 0) * 100 })),
+      bound: { kind: "up", val: controls.maxLineupOwn },
+    });
+  }
+
   const lockSet = new Set(controls.locks);
   const exclSet = new Set(controls.excludes);
   for (let i = 0; i < n; i++) {
@@ -220,6 +435,7 @@ export function classicConstraints(
   }
 
   for (const stance of controls.gameScripts ?? []) {
+    if (!isStanceHard(stance, controls.scriptMode)) continue;
     const gid = stance.gameId;
     const gameIdxs = players
       .map((p, i) => (p.game_id === gid ? i : -1))

@@ -64,10 +64,14 @@ export default async function Page({
   const run = pickDefaultRun(runs, weekGames, pinned);
   const sid = weekOk ? slateId(season, week, slate) : "";
   const openGameId = one(sp.game) ?? null;
+  const runRowsPromise = run ? boardRows(run.run_id) : null;
+  const ngsPromise: Promise<Awaited<ReturnType<typeof ngsByGame>>> = runRowsPromise
+    ? runRowsPromise.then((rs) => ngsByGame(rs.map((r) => r.game_id)))
+    : Promise.resolve({});
 
-  const [allRows, verdicts, checks, playersByGame, infos, scoreboard, teamInputs, trenchRanks, openGameDetail] = run
+  const [allRows, verdicts, checks, playersByGame, infos, scoreboard, teamInputs, trenchRanks, openGameDetail] = run && runRowsPromise
     ? await Promise.all([
-        boardRows(run.run_id),
+        runRowsPromise,
         verdictsForRun(run.run_id),
         checksForRun(run.run_id),
         topPlayersByGame(run.run_id),
@@ -93,7 +97,7 @@ export default async function Page({
   const onSlate = new Set(slateRows.map((r) => r.game_id));
   const startedOffSlate = allRows.filter((r) => r.has_started && !onSlate.has(r.game_id));
   const filtered = [...slateRows, ...startedOffSlate];
-  const ngs = run ? await ngsByGame(filtered.map((r) => r.game_id)) : {};
+  const ngs = await ngsPromise;
   const rows = filtered.map((r) => ({ ...r, ...ngs[r.game_id] }));
 
   return (

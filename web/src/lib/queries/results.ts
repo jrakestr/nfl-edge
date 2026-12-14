@@ -1,3 +1,4 @@
+import { cached, LINE_TTL, weekTag } from "@/lib/cache";
 import { sql } from "@/lib/db";
 import { calibrationBucketsFrom, type CalInput } from "@/lib/grade-select";
 import type { CalBucket, GradedGame, Wlp } from "@/lib/grade-types";
@@ -32,6 +33,16 @@ export type WeekScoreboard = {
  * predated_kickoff — the board does not re-derive which run was live.
  */
 export async function trackRecord(season: number, week: number | null = null): Promise<TrackRecord> {
+  const tags = week == null ? [`season:${season}`] : [weekTag(season, week)];
+  const hit = await cached(
+    ["trackRecord", season, week ?? "all"],
+    () => trackRecordQuery(season, week),
+    { tags, revalidate: LINE_TTL },
+  );
+  return hit ?? trackRecordQuery(season, week);
+}
+
+async function trackRecordQuery(season: number, week: number | null = null): Promise<TrackRecord> {
   const rows = await sql()`
     with picks as (
       select r.outcome, r.pnl, r.pnl_kelly, r.market_type, s.week
@@ -109,6 +120,15 @@ export async function weeklyPicks(season: number): Promise<WeekPicks[]> {
  * run's proj_games means. No second outcome function.
  */
 export async function weekScoreboard(season: number, week: number): Promise<WeekScoreboard> {
+  const hit = await cached(
+    ["weekScoreboard", season, week],
+    () => weekScoreboardQuery(season, week),
+    { tags: [weekTag(season, week)], revalidate: LINE_TTL },
+  );
+  return hit ?? weekScoreboardQuery(season, week);
+}
+
+async function weekScoreboardQuery(season: number, week: number): Promise<WeekScoreboard> {
   const rows = await sql()`
     with picks as (
       select r.ref_id, r.run_id, r.market_type, r.outcome

@@ -9,8 +9,8 @@ import { cn } from "@/lib/utils";
 import { useGamesSelection } from "./GamesSelection";
 
 function chipCaption(g: StripGame): string {
-  if (g.is_final && g.away_score != null && g.home_score != null) {
-    return `${g.away_score}–${g.home_score} Final`;
+  if (g.away_score != null && g.home_score != null) {
+    return `${g.away_score}–${g.home_score} ${g.is_final ? "Final" : "Live"}`;
   }
   return kickoffLabel(g.gameday, g.gametime);
 }

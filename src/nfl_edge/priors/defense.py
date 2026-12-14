@@ -59,18 +59,23 @@ def load_def_weeks(season: int, week: int) -> pl.DataFrame:
 
 
 def load_roster(season: int, week: int) -> pl.DataFrame:
-    """Active DL / LB / DB on each team's latest roster at or before the target week."""
-    return read_sql(
+    """Active DL / LB / DB on each team's latest roster at or before the target week.
+
+    A player still listed by his old club's last week (a bye after a trade) is kept
+    only on the newer roster.
+    """
+    df = read_sql(
         f"""
         with latest as (
           select team, max(week) as week from raw.rosters_weekly
           where season = {season} and week <= {week} group by team
         )
-        select r.team, r.gsis_id as player_id, r.full_name, r.position
+        select r.week, r.team, r.gsis_id as player_id, r.full_name, r.position
         from raw.rosters_weekly r join latest l on l.team = r.team and l.week = r.week
         where r.season = {season} and r.status = 'ACT' and r.position in ('DL', 'LB', 'DB')
         """
     )
+    return common.keep_newest_roster_team(df)
 
 
 def load_depth(season: int, week: int) -> pl.DataFrame:

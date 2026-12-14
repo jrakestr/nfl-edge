@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { flexRender, type SortingState } from "@tanstack/react-table";
 import {
   getCoreRowModel,
@@ -237,6 +238,23 @@ function DataTableInner<T extends object>({
   });
   const allRows = table.getRowModel().rows;
   const visibleRows = rowLimit != null ? allRows.slice(0, rowLimit) : allRows;
+  const virtual = visibleRows.length > 40;
+  const bodyRef = useRef<HTMLTableSectionElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  useLayoutEffect(() => {
+    if (virtual) setScrollMargin(bodyRef.current?.offsetTop ?? 0);
+  }, [virtual, visibleRows.length]);
+  const rowVirtualizer = useWindowVirtualizer({
+    count: virtual ? visibleRows.length : 0,
+    estimateSize: () => 36,
+    overscan: 8,
+    scrollMargin,
+    enabled: virtual,
+  });
+  const virtualItems = virtual ? rowVirtualizer.getVirtualItems() : [];
+  const padTop = virtualItems.length > 0 ? virtualItems[0]!.start - scrollMargin : 0;
+  const padBottom =
+    virtualItems.length > 0 ? rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1]!.end : 0;
 
   const showBar = Boolean(
     filters &&
@@ -575,7 +593,7 @@ function DataTableInner<T extends object>({
         ) : null}
         <Table containerRef={stickyHeader ? scrollRef : undefined} className={tableClassName}>
           {headerRows(stickyHeader ? "layout" : "normal")}
-          <TableBody>
+          <TableBody ref={bodyRef}>
             {visibleRows.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={orderedColumns.length} className="py-6 text-center t-caption">
@@ -583,13 +601,21 @@ function DataTableInner<T extends object>({
                 </TableCell>
               </TableRow>
             ) : (
-              visibleRows.map((row, i) => {
+              <>
+              {padTop > 0 ? (
+                <TableRow aria-hidden>
+                  <TableCell colSpan={orderedColumns.length} className="p-0" style={{ height: padTop, border: 0 }} />
+                </TableRow>
+              ) : null}
+              {(virtual ? virtualItems.map((item) => ({ row: visibleRows[item.index]!, i: item.index, measure: true })) : visibleRows.map((row, i) => ({ row, i, measure: false }))).map(({ row, i, measure }) => {
                 const extra = rowProps?.(row.original, i) ?? {};
                 const stripe = i % 2 === 1;
                 return (
                   <TableRow
                     key={row.id}
                     {...extra}
+                    ref={measure ? rowVirtualizer.measureElement : undefined}
+                    data-index={measure ? i : undefined}
                     className={cn(stripe && "bg-table-stripe", extra.className)}
                     onClick={onRowClick ? () => onRowClick(row.original) : extra.onClick}
                   >
@@ -626,7 +652,13 @@ function DataTableInner<T extends object>({
                     })}
                   </TableRow>
                 );
-              })
+              })}
+              {padBottom > 0 ? (
+                <TableRow aria-hidden>
+                  <TableCell colSpan={orderedColumns.length} className="p-0" style={{ height: padBottom, border: 0 }} />
+                </TableRow>
+              ) : null}
+              </>
             )}
           </TableBody>
           {visibleRows.length > 0 && orderedColumns.some((c) => c.footer !== undefined) ? (

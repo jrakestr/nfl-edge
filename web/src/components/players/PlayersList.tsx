@@ -12,8 +12,7 @@ import { fallbackNotice } from "@/lib/slate";
 import { MetricIcon, type Metric } from "@/lib/icons";
 import { REBUILD_PENDING, inOptimizerPool, staleInjury } from "@/lib/injury-status";
 import { actualDisplay } from "@/lib/player-actual";
-import { positionPercentiles, positionRanks } from "@/lib/players/ranks";
-import { computeRowHolisticScore } from "@/lib/holistic-score";
+import { playerRanks, type PlayerRank } from "@/lib/players/ranks";
 import { diffHeatmapClass, heatmapCellClass, signed } from "@/lib/edge";
 import { GameStrip } from "@/components/shell/GameStrip";
 import { useGamesSelection, useLiveSearchParams } from "@/components/shell/GamesSelection";
@@ -233,6 +232,7 @@ export function PlayersList({
   toolbar,
   fallbackFrom,
   strip = [],
+  ranks: precomputedRanks,
 }: {
   players?: WeekPlayer[];
   slateId?: string;
@@ -243,6 +243,8 @@ export function PlayersList({
   toolbar?: ReactNode;
   fallbackFrom?: string | null;
   strip?: StripGame[];
+  /** Server-computed {@link playerRanks} for `players`; computed here when absent. */
+  ranks?: Record<string, PlayerRank>;
 }) {
   const weekN = typeof week === "number" ? week : Number(week);
   const [mode, setMode] = useState<PlayersViewMode>("projections");
@@ -260,37 +262,9 @@ export function PlayersList({
     return players.filter((p) => p.game_id != null && set.has(p.game_id));
   }, [players, selected, strip]);
   const ranks = useMemo(() => {
-    const proj = positionRanks(players, (p) => p.position, (p) => p.fpts_dk_mean);
-    const projPct = positionPercentiles(players, (p) => p.position, (p) => p.fpts_dk_mean);
-    const valPct = positionPercentiles(players, (p) => p.position, (p) => p.value);
-    const floorPct = positionPercentiles(players, (p) => p.position, (p) => p.floor);
-    const ceilPct = positionPercentiles(players, (p) => p.position, (p) => p.ceiling);
-    const m = new Map<
-      string,
-      {
-        proj: number | null;
-        projPct: number | null;
-        valPct: number | null;
-        floorPct: number | null;
-        ceilPct: number | null;
-        holistic: ReturnType<typeof computeRowHolisticScore>;
-      }
-    >();
-    players.forEach((p, i) => {
-      const pcts = {
-        projPct: projPct[i] ?? null,
-        valPct: valPct[i] ?? null,
-        floorPct: floorPct[i] ?? null,
-        ceilPct: ceilPct[i] ?? null,
-      };
-      m.set(p.player_dk_id ?? p.player_id, {
-        proj: proj[i] ?? null,
-        ...pcts,
-        holistic: computeRowHolisticScore(p, pcts),
-      });
-    });
-    return m;
-  }, [players]);
+    const table = precomputedRanks ?? playerRanks(players);
+    return { get: (id: string) => table[id] };
+  }, [players, precomputedRanks]);
 
   /** Actual and Diff exist only once the week has graded rows. */
   const hasActuals = useMemo(() => players.some((p) => p.actual_state != null), [players]);

@@ -39,8 +39,12 @@ describe("ChecksPanel", () => {
     expect(panel).toHaveTextContent("spread_gap_vs_market");
     expect(screen.getByRole("button", { name: "MIA@LV 9.5 (limit 4.0) · at run Sat 14:00" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "BAL@IND 7.5 (limit 4.0) · at run Sat 14:00" })).toBeInTheDocument();
+    window.history.replaceState(null, "", "/week/1?view=plain");
+    const spy = vi.spyOn(window.history, "replaceState");
     fireEvent.click(screen.getByRole("button", { name: /BAL@IND/ }));
-    expect(replace).toHaveBeenCalledWith("/week/1?view=plain&game=2026_01_BAL_IND", { scroll: false });
+    expect(spy).toHaveBeenCalledWith(null, "", "/week/1?view=plain&game=2026_01_BAL_IND");
+    expect(replace).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it("renders nothing when every check passed", () => {

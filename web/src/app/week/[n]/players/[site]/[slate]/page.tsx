@@ -5,6 +5,7 @@ import { SlateSelector } from "@/components/shell/SlateSelector";
 import { CURRENT_SEASON } from "@/lib/config";
 import { slateGameInfos, slateId, slatesForWeek } from "@/lib/queries/dfs";
 import { blendPoints } from "@/lib/player-edit";
+import { playerRanks } from "@/lib/players/ranks";
 import { actualsByPlayer, editsByPlayer, fpByPlayer, missByPlayer, ngsByPlayer, slatePlayers, sourceWeightsByPosition } from "@/lib/queries/players";
 import { stripGames } from "@/lib/queries/strip-games";
 import { pickDefaultRun, runsForWeek, slateGameCount } from "@/lib/queries/runs";
@@ -61,34 +62,25 @@ export default async function Page({
   const slate = resolved.slate;
   const run = pickDefaultRun(runs, slateGames, pinned);
   const sid = weekOk ? slateId(season, week, slate) : "";
-  const [players, chips, infos] = await Promise.all([
-    run && sid ? slatePlayers(run.run_id, siteKey, sid) : Promise.resolve([]),
+  const playersPromise = run && sid ? slatePlayers(run.run_id, siteKey, sid, { season, week }) : Promise.resolve([]);
+  const byIdPromise = playersPromise.then((ps) => {
+    const ids = ps.map((p) => p.player_id);
+    return Promise.all([
+      weekOk && ids.length ? ngsByPlayer(season, week, ids) : Promise.resolve({} as Record<string, number>),
+      weekOk && ids.length ? fpByPlayer(season, week, ids) : Promise.resolve({} as Record<string, number>),
+    ]);
+  });
+  const [players, [ngs, fp], chips, infos, actuals, miss, edits, posWeights] = await Promise.all([
+    playersPromise,
+    byIdPromise,
     weekOk ? stripGames(season, week) : Promise.resolve([]),
     sid ? slateGameInfos(siteKey, sid) : Promise.resolve([] as string[]),
-  ]);
-  const strip = infos.length ? filterGamesForSlate(chips, infos) : chips;
-  const ngs =
-    weekOk && players.length
-      ? await ngsByPlayer(
-          season,
-          week,
-          players.map((p) => p.player_id),
-        )
-      : {};
-  const fp =
-    weekOk && players.length
-      ? await fpByPlayer(
-          season,
-          week,
-          players.map((p) => p.player_id),
-        )
-      : {};
-  const [actuals, miss, edits, posWeights] = await Promise.all([
-    weekOk && players.length ? actualsByPlayer(season, week) : Promise.resolve(null),
+    weekOk && run && sid ? actualsByPlayer(season, week) : Promise.resolve(null),
     weekOk ? missByPlayer(season, week) : Promise.resolve({} as Record<string, number>),
     weekOk ? editsByPlayer(season, week) : Promise.resolve({} as Record<string, number>),
     weekOk ? sourceWeightsByPosition(season, week) : Promise.resolve({} as Awaited<ReturnType<typeof sourceWeightsByPosition>>),
   ]);
+  const strip = infos.length ? filterGamesForSlate(chips, infos) : chips;
   const merged = players.map((p) => {
     const a = actuals?.byPlayer[p.player_id];
     const ngsVal = ngs[p.player_id] ?? null;
@@ -108,6 +100,7 @@ export default async function Page({
   return (
     <PlayersList
       players={merged}
+      ranks={playerRanks(merged)}
       slateId={sid}
       week={week}
       site={siteKey}

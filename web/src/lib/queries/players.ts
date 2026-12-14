@@ -1,3 +1,5 @@
+import { cache } from "react";
+import { cached, LINE_TTL, RUN_TTL, runTag, weekTag } from "@/lib/cache";
 import { sql } from "@/lib/db";
 import { kickoffLabel } from "@/lib/format";
 import { kickoffWindow } from "@/lib/kickoff";
@@ -5,14 +7,18 @@ import { elevatedByInjury } from "@/lib/queries/elevated";
 import { WeekPlayerSchema, type GameContext, type PlayerHeader, type WeekPlayer } from "@/lib/types";
 
 /** Player header from the crosswalk; null when the id does not resolve. */
-export async function playerById(gsisId: string): Promise<PlayerHeader | null> {
+export const playerById = cache(playerByIdQuery);
+
+async function playerByIdQuery(gsisId: string): Promise<PlayerHeader | null> {
   const rows = await sql()`
     select gsis_id, display_name, position, latest_team
     from raw.players where gsis_id = ${gsisId} limit 1`;
   return (rows[0] as PlayerHeader | undefined) ?? null;
 }
 
-export async function gameById(gameId: string): Promise<GameContext | null> {
+export const gameById = cache(gameByIdQuery);
+
+async function gameByIdQuery(gameId: string): Promise<GameContext | null> {
   const rows = await sql()`
     select game_id, season, week, home_team as home, away_team as away,
            to_char(gameday, 'YYYY-MM-DD') as gameday, gametime
@@ -94,9 +100,169 @@ export async function weekPlayers(runId: string): Promise<WeekPlayer[]> {
   });
 }
 
-/** One row per DK id on this slate. Unprojected salary rows still appear. */
-export async function slatePlayers(runId: string, site: string, slateId: string): Promise<WeekPlayer[]> {
+function isoStamp(v: unknown): string | null {
+  if (v == null) return null;
+  if (v instanceof Date) return v.toISOString();
+  return String(v);
+}
+
+type FreshOverride = { status: string | null; updated_at: string | null };
+
+/** Injury status for the week. Not cached: a promote or a new report shows on the next load. */
+async function freshOverrides(season: number, week: number): Promise<Record<string, FreshOverride>> {
   const rows = await sql()`
+    select player_id, status, updated_at
+    from raw.player_overrides
+    where season = ${season} and week = ${week}`;
+  const out: Record<string, FreshOverride> = {};
+  for (const r of rows) {
+    out[String(r.player_id)] = {
+      status: r.status != null ? String(r.status) : null,
+      updated_at: isoStamp(r.updated_at),
+    };
+  }
+  return out;
+}
+
+function applyInjuryFlags(
+  players: WeekPlayer[],
+  elevated: Map<string, { reason: string; depthAsOf: string | null }>,
+  overrides: Record<string, FreshOverride>,
+): WeekPlayer[] {
+  return players.map((p) => {
+    const elev = elevated.get(p.player_id);
+    const ov = overrides[p.player_id];
+    return {
+      ...p,
+      elevated: Boolean(elev),
+      elevated_reason: elev?.reason ?? null,
+      depth_as_of: elev?.depthAsOf ?? null,
+      override_status: ov?.status ?? null,
+      override_updated_at: ov?.updated_at ?? null,
+    };
+  });
+}
+
+export type SlateLineInfo = {
+  market_spread: number | null;
+  market_total: number | null;
+  market_line_is_fair: boolean;
+};
+
+/**
+ * Latest spread & total per game for `(season, week)`, coalescing `model.market_lines_latest`
+ * over `raw.schedules`, then `model.proj_games` fair lines as fallback. Cached at `LINE_TTL` (60s)
+ * so moving pre-kickoff lines are never trapped inside `RUN_TTL`.
+ */
+export async function latestSlateLines(
+  runId: string,
+  season: number,
+  week: number,
+): Promise<Record<string, SlateLineInfo>> {
+  const rows = await cached(
+    ["latestSlateLines", runId, season, week],
+    () => latestSlateLinesQuery(runId, season, week),
+    { tags: [weekTag(season, week), runTag(runId)], revalidate: LINE_TTL },
+  );
+  return rows ?? {};
+}
+
+async function latestSlateLinesQuery(
+  runId: string,
+  season: number,
+  week: number,
+): Promise<Record<string, SlateLineInfo>> {
+  const rows = await sql()`
+    with latest as (
+      select game_id, spread_line, total_line
+      from model.market_lines_latest
+      where game_id = any(array(
+        select game_id from raw.schedules
+        where season = ${season} and week = ${week} and game_type = 'REG'
+      ))
+    )
+    select s.game_id,
+           coalesce(m.spread_line, s.spread_line, pg.fair_spread)::float8 as market_spread,
+           coalesce(m.total_line, s.total_line, pg.fair_total)::float8 as market_total,
+           (
+             (m.spread_line is null and s.spread_line is null and pg.fair_spread is not null)
+             or (m.total_line is null and s.total_line is null and pg.fair_total is not null)
+           ) as market_line_is_fair
+    from raw.schedules s
+    left join latest m on m.game_id = s.game_id
+    left join model.proj_games pg on pg.run_id = ${runId}::uuid and pg.game_id = s.game_id
+    where s.season = ${season} and s.week = ${week} and s.game_type = 'REG'`;
+  const out: Record<string, SlateLineInfo> = {};
+  for (const r of rows) {
+    if (!r.game_id) continue;
+    out[String(r.game_id)] = {
+      market_spread: r.market_spread != null ? Number(r.market_spread) : null,
+      market_total: r.market_total != null ? Number(r.market_total) : null,
+      market_line_is_fair: Boolean(r.market_line_is_fair),
+    };
+  }
+  return out;
+}
+
+export function applySlateLines(
+  players: WeekPlayer[],
+  lines: Record<string, SlateLineInfo>,
+): WeekPlayer[] {
+  return players.map((p) => {
+    const info = p.game_id ? lines[p.game_id] : undefined;
+    if (!info) return p;
+    return {
+      ...p,
+      market_spread: info.market_spread ?? p.market_spread ?? null,
+      market_total: info.market_total ?? p.market_total ?? null,
+      market_line_is_fair: info.market_line_is_fair,
+    };
+  });
+}
+
+/** One row per DK id on this slate. Unprojected salary rows still appear. */
+export async function slatePlayers(
+  runId: string,
+  site: string,
+  slateId: string,
+  asOf?: { season: number; week: number },
+): Promise<WeekPlayer[]> {
+  const meta = asOf
+    ? asOf
+    : await sql()`select season, week from model.sim_runs where run_id = ${runId}::uuid`.then((m) => ({
+        season: Number(m[0]?.season ?? 0),
+        week: Number(m[0]?.week ?? 0),
+      }));
+  const [players, elevated, overrides, lines] = await Promise.all([
+    cachedSlatePlayers(runId, site, slateId, meta),
+    meta.season && meta.week ? elevatedByInjury(meta.season, meta.week) : Promise.resolve(new Map()),
+    meta.season && meta.week ? freshOverrides(meta.season, meta.week) : Promise.resolve({}),
+    meta.season && meta.week ? latestSlateLines(runId, meta.season, meta.week) : Promise.resolve({}),
+  ]);
+  return applySlateLines(applyInjuryFlags(players, elevated, overrides), lines);
+}
+
+async function cachedSlatePlayers(
+  runId: string,
+  site: string,
+  slateId: string,
+  meta: { season: number; week: number },
+): Promise<WeekPlayer[]> {
+  const rows = await cached(
+    ["slatePlayers", runId, site, slateId, meta.season, meta.week],
+    () => slatePlayersQuery(runId, site, slateId, meta),
+    { tags: [runTag(runId)], revalidate: RUN_TTL },
+  );
+  return rows ?? [];
+}
+
+async function slatePlayersQuery(
+  runId: string,
+  site: string,
+  slateId: string,
+  meta: { season: number; week: number },
+): Promise<WeekPlayer[] | null> {
+  const rowsPromise = sql()`
     with run as (
       select season, week, created_at from model.sim_runs where run_id = ${runId}::uuid
     ),
@@ -167,13 +333,12 @@ export async function slatePlayers(runId: string, site: string, slateId: string)
         or sch.away_team = coalesce(pp.team, mapped.nfl_team)
       )
     order by pp.fpts_dk_mean desc nulls last, coalesce(p.display_name, mapped.name)`;
-  const runMeta = await sql()`select season, week from model.sim_runs where run_id = ${runId}::uuid`;
-  const season = Number(runMeta[0]?.season ?? 0);
-  const week = Number(runMeta[0]?.week ?? 0);
-  const [elevated, oppPlusMinus] = await Promise.all([
-    season && week ? elevatedByInjury(season, week) : Promise.resolve(new Map()),
-    season && week ? oppPlusMinusByTeamPos(season, week) : Promise.resolve(new Map<string, number>()),
-  ]);
+  const oppPromise =
+    meta.season && meta.week
+      ? oppPlusMinusByTeamPos(meta.season, meta.week)
+      : Promise.resolve(new Map<string, number>());
+  const [rows, oppPlusMinus] = await Promise.all([rowsPromise, oppPromise]);
+  if (rows.length === 0) return null;
   return rows.map((r) => {
     const salary = r.salary != null ? Number(r.salary) : null;
     const fpts = r.fpts_dk_mean != null ? Number(r.fpts_dk_mean) : null;
@@ -183,13 +348,17 @@ export async function slatePlayers(runId: string, site: string, slateId: string)
     const nflTeam = r.team != null ? String(r.team) : null;
     const homeTeam = r.home_team != null ? String(r.home_team) : null;
     const homeAway = nflTeam && homeTeam ? (nflTeam === homeTeam ? "home" : "away") : null;
-    const elev = r.player_id ? elevated.get(String(r.player_id)) : undefined;
     const opp = r.opponent != null ? String(r.opponent) : null;
     const pos = r.position != null ? String(r.position) : null;
     const oppPm = opp && pos ? (oppPlusMinus.get(`${opp}:${pos}`) ?? null) : null;
     return WeekPlayerSchema.parse({
       ...r,
       hist: null,
+      override_updated_at: isoStamp(r.override_updated_at),
+      run_created_at: isoStamp(r.run_created_at),
+      elevated: false,
+      elevated_reason: null,
+      depth_as_of: null,
       salary,
       value: salary != null && salary > 0 && fpts != null ? fpts / (salary / 1000) : null,
       kickoff: gameday ? kickoffLabel(gameday, gametime) : null,
@@ -202,9 +371,6 @@ export async function slatePlayers(runId: string, site: string, slateId: string)
       market_spread: r.market_spread != null ? Number(r.market_spread) : null,
       opp_plus_minus: oppPm,
       kickoff_window: gameday ? kickoffWindow(gameday, gametime, location) : null,
-      elevated: Boolean(elev),
-      elevated_reason: elev?.reason ?? null,
-      depth_as_of: elev?.depthAsOf ?? null,
     });
   });
 }
@@ -218,14 +384,28 @@ export async function oppPlusMinusByTeamPos(
   week: number,
 ): Promise<Map<string, number>> {
   if (week <= 1) return new Map();
+  const hit = await cached(["oppPlusMinus", season, week], () => oppPlusMinusQuery(season, week), {
+    tags: [weekTag(season, week)],
+    revalidate: RUN_TTL,
+  });
+  return hit ? new Map(Object.entries(hit)) : new Map();
+}
+
+async function oppPlusMinusQuery(
+  season: number,
+  week: number,
+): Promise<Record<string, number> | null> {
   try {
     const rows = await sql()`
       with team_pos_game as (
-        select opponent as def_team, position, week, sum(coalesce(fpts_ppr, 0))::float8 as pts_allowed
-        from model.player_usage_weekly
-        where season = ${season} and week < ${week}
-          and opponent is not null and position in ('QB', 'RB', 'WR', 'TE')
-        group by opponent, position, week
+        select s.opponent_team as def_team, s.position, s.week,
+               sum(coalesce((s.stats ->> 'fantasy_points_ppr')::float8, 0))::float8 as pts_allowed
+        from raw.player_stats_weekly s
+        where s.season = ${season} and s.week < ${week} and s.week <= 18
+          and s.opponent_team is not null
+          and s.position in ('QB', 'RB', 'WR', 'TE')
+          and s.stats ->> 'season_type' = 'REG'
+        group by s.opponent_team, s.position, s.week
       ),
       def_avg as (
         select def_team, position, avg(pts_allowed)::float8 as avg_allowed
@@ -240,15 +420,15 @@ export async function oppPlusMinusByTeamPos(
       select d.def_team, d.position, (d.avg_allowed - l.lg_allowed)::float8 as opp_pm
       from def_avg d
       join league_avg l on l.position = d.position`;
-    const out = new Map<string, number>();
+    const out: Record<string, number> = {};
     for (const r of rows) {
       if (r.def_team && r.position && r.opp_pm != null) {
-        out.set(`${String(r.def_team)}:${String(r.position)}`, Number(r.opp_pm));
+        out[`${String(r.def_team)}:${String(r.position)}`] = Number(r.opp_pm);
       }
     }
     return out;
   } catch {
-    return new Map();
+    return null;
   }
 }
 
@@ -273,8 +453,16 @@ export type PeerOption = {
 export async function positionPeersForRun(
   runId: string,
   excludePlayerId: string,
+  asOf?: { season: number; week: number },
 ): Promise<PeerOption[]> {
-  const rows = await sql()`
+  const metaPromise = asOf
+    ? Promise.resolve(asOf)
+    : sql()`select season, week from model.sim_runs where run_id = ${runId}::uuid`.then((m) => ({
+        season: Number(m[0]?.season ?? 0),
+        week: Number(m[0]?.week ?? 0),
+      }));
+  const [rows, { season, week }] = await Promise.all([
+    sql()`
     select pp.player_id,
            coalesce(p.display_name, pp.player_id) as display_name,
            pp.team,
@@ -284,10 +472,9 @@ export async function positionPeersForRun(
     left join raw.players p on p.gsis_id = pp.player_id
     where pp.run_id = ${runId}::uuid
       and pp.player_id <> ${excludePlayerId}
-    order by pp.fpts_dk_mean desc nulls last, coalesce(p.display_name, pp.player_id)`;
-  const meta = await sql()`select season, week from model.sim_runs where run_id = ${runId}::uuid`;
-  const season = Number(meta[0]?.season ?? 0);
-  const week = Number(meta[0]?.week ?? 0);
+    order by pp.fpts_dk_mean desc nulls last, coalesce(p.display_name, pp.player_id)`,
+    metaPromise,
+  ]);
   const ids = rows.map((r) => String(r.player_id));
   const fp = season && week ? await fpByPlayer(season, week, ids) : {};
   return rows.map((r) => {
@@ -305,21 +492,35 @@ export async function positionPeersForRun(
 
 /** Top 10 DK projections per game for the edge-board drawer. */
 export async function topPlayersByGame(runId: string): Promise<Record<string, DrawerPlayer[]>> {
+  return (
+    (await cached(["topPlayersByGame", runId], () => topPlayersByGameQuery(runId), {
+      tags: [runTag(runId)],
+      revalidate: RUN_TTL,
+    })) ?? {}
+  );
+}
+
+async function topPlayersByGameQuery(runId: string): Promise<Record<string, DrawerPlayer[]>> {
   const rows = await sql()`
-    select pp.game_id,
-           pp.player_id,
-           coalesce(p.display_name, pp.player_id) as display_name,
-           pp.position,
-           pp.fpts_dk_mean::float8 as fpts_dk_mean
-    from model.proj_players pp
-    left join raw.players p on p.gsis_id = pp.player_id
-    where pp.run_id = ${runId}::uuid and coalesce(pp.position, '') not in ('DL', 'LB', 'DB')
-    order by pp.game_id, pp.fpts_dk_mean desc nulls last`;
+    with ranked as (
+      select pp.game_id, pp.player_id, pp.position, pp.fpts_dk_mean,
+             row_number() over (partition by pp.game_id order by pp.fpts_dk_mean desc nulls last) as rn
+      from model.proj_players pp
+      where pp.run_id = ${runId}::uuid and coalesce(pp.position, '') not in ('DL', 'LB', 'DB')
+    )
+    select r.game_id,
+           r.player_id,
+           coalesce(p.display_name, r.player_id) as display_name,
+           r.position,
+           r.fpts_dk_mean::float8 as fpts_dk_mean
+    from ranked r
+    left join raw.players p on p.gsis_id = r.player_id
+    where r.rn <= 10
+    order by r.game_id, r.rn`;
   const out: Record<string, DrawerPlayer[]> = {};
   for (const r of rows) {
     const gid = String(r.game_id);
     const list = out[gid] ?? (out[gid] = []);
-    if (list.length >= 10) continue;
     list.push({
       player_id: String(r.player_id),
       display_name: String(r.display_name),
@@ -389,6 +590,15 @@ export async function rtsByPlayer(
  * One row per player. Empty when the table is missing. Earlier weeks only.
  */
 export async function missByPlayer(season: number, week: number): Promise<Record<string, number>> {
+  return (
+    (await cached(["missByPlayer", season, week], () => missByPlayerQuery(season, week), {
+      tags: [weekTag(season, week)],
+      revalidate: RUN_TTL,
+    })) ?? {}
+  );
+}
+
+async function missByPlayerQuery(season: number, week: number): Promise<Record<string, number>> {
   try {
     const rows = await sql()`
       select player_id, avg(residual_dk)::float8 as mean_miss
@@ -507,6 +717,18 @@ export async function actualsByPlayer(
  * Used to compute the adaptive `blend_fpts` column on the Players and Optimizer tables.
  */
 export async function sourceWeightsByPosition(
+  season: number,
+  week: number,
+): Promise<Record<string, { ours: number; fp: number; ngs: number }>> {
+  return (
+    (await cached(["sourceWeightsByPosition", season, week], () => sourceWeightsQuery(season, week), {
+      tags: [weekTag(season, week)],
+      revalidate: RUN_TTL,
+    })) ?? {}
+  );
+}
+
+async function sourceWeightsQuery(
   season: number,
   week: number,
 ): Promise<Record<string, { ours: number; fp: number; ngs: number }>> {

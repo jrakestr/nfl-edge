@@ -20,7 +20,7 @@ GRIDS: dict[str, tuple[float, ...]] = {
     "shrink_k_targets": (20, 30, 40, 60, 80, 120),
     "shrink_k_carries": (1, 5, 10, 15, 20, 30, 40, 60),
     "shrink_k_qb_att": (50, 75, 100, 150, 200, 300, 400, 600, 800),
-    "shrink_k_team": (2, 3, 4, 6, 8, 12),
+    "shrink_k_team": (2, 3, 4, 6, 8, 12, 16, 20, 24),
     "shrink_k_qb_share": (1, 2, 3, 4, 6, 8, 12, 16),
 }
 

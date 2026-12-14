@@ -137,6 +137,14 @@ describe("holistic-score", () => {
   });
 });
 
+function routedFetch(peers: unknown[], intel: unknown) {
+  return vi.fn().mockImplementation(async (input: unknown) =>
+    String(input).startsWith("/api/player-peers")
+      ? { ok: true, json: async () => ({ peers }) }
+      : { ok: true, json: async () => intel },
+  );
+}
+
 describe("PlayerIntelCard", () => {
   it("renders composite holistic badge, subscores, and fetches AI brief on click", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
@@ -166,16 +174,6 @@ describe("PlayerIntelCard", () => {
         usage={SAMPLE_USAGE}
         defense={SAMPLE_DEFENSE}
         news={SAMPLE_NEWS}
-        peers={[
-          {
-            player_id: "00-0038542",
-            display_name: "Bijan Robinson",
-            team: "ATL",
-            position: "RB",
-            fpts_dk_mean: 21.8,
-            fp_fpts: null,
-          },
-        ]}
       />,
     );
 
@@ -194,8 +192,7 @@ describe("PlayerIntelCard", () => {
   });
 
   it("searches the full compare list, not a capped menu", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      json: async () => ({
+    const intel = {
         playerA: { name: "Jahmyr Gibbs", team: "DET", holistic: { score: 90, tier: "ELITE" }, sim: {}, usage: {}, defense: {} },
         playerB: { name: "Deep Roster", team: "SEA", holistic: { score: 40, tier: "FADE" }, sim: {}, usage: {}, defense: {} },
         synthesis: {
@@ -205,9 +202,7 @@ describe("PlayerIntelCard", () => {
           headline: "Deep Roster over Gibbs.",
           bullets: [],
         },
-      }),
-    });
-    vi.stubGlobal("fetch", fetchMock);
+      };
     const peers = Array.from({ length: 40 }, (_, i) => ({
       player_id: `00-peer-${i}`,
       display_name: `Peer ${i}`,
@@ -224,6 +219,8 @@ describe("PlayerIntelCard", () => {
       fpts_dk_mean: 8,
       fp_fpts: null,
     });
+    const fetchMock = routedFetch(peers, intel);
+    vi.stubGlobal("fetch", fetchMock);
 
     render(
       <PlayerIntelCard
@@ -236,28 +233,28 @@ describe("PlayerIntelCard", () => {
         usage={SAMPLE_USAGE}
         defense={SAMPLE_DEFENSE}
         news={SAMPLE_NEWS}
-        peers={peers}
       />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Compare start/sit vs player" }));
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/player-peers?player_id=00-0039139");
+    await screen.findByRole("option", { name: /Peer 0/ });
     fireEvent.change(screen.getByRole("textbox", { name: "Search players" }), {
       target: { value: "Deep Roster" },
     });
     fireEvent.click(screen.getByRole("option", { name: /Deep Roster/ }));
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
-    const url = String(fetchMock.mock.calls[0]?.[0]);
+    const url = String(fetchMock.mock.calls[1]?.[0]);
     expect(url).toContain("compare_id=00-deep");
     expect(screen.getByText("Deep Roster over Gibbs.")).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 
   it("shows adjusted points instead of the sim mean", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      json: async () => ({
+    const intel = {
         playerA: {
           name: "Rico Dowdle",
           team: "PIT",
@@ -281,8 +278,20 @@ describe("PlayerIntelCard", () => {
           headline: "White over Dowdle.",
           bullets: [],
         },
-      }),
-    });
+      };
+    const fetchMock = routedFetch(
+      [
+        {
+          player_id: "00-white",
+          display_name: "Rachaad White",
+          team: "WAS",
+          position: "RB",
+          fpts_dk_mean: 9.9,
+          fp_fpts: 6.5,
+        },
+      ],
+      intel,
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     render(
@@ -296,21 +305,11 @@ describe("PlayerIntelCard", () => {
         usage={SAMPLE_USAGE}
         defense={SAMPLE_DEFENSE}
         news={SAMPLE_NEWS}
-        peers={[
-          {
-            player_id: "00-white",
-            display_name: "Rachaad White",
-            team: "WAS",
-            position: "RB",
-            fpts_dk_mean: 9.9,
-            fp_fpts: 6.5,
-          },
-        ]}
       />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Compare start/sit vs player" }));
-    expect(screen.getByRole("option", { name: "Rachaad White (RB · WAS · 8.2 pts)" })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Rachaad White (RB · WAS · 8.2 pts)" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("option", { name: /Rachaad White/ }));
 
     await waitFor(() => {

@@ -13,6 +13,25 @@ describe("GameOutcome", () => {
     expect(screen.queryByText(/Margin/)).toBeNull();
   });
 
+  it("shows the running score without a margin until the game is final", () => {
+    render(
+      <GameOutcome
+        row={{
+          ...base(),
+          home: "DAL",
+          away: "SF",
+          home_score: 25,
+          away_score: 38,
+          has_started: true,
+          is_final: false,
+        }}
+      />,
+    );
+    expect(screen.getByText("SF 38 – DAL 25")).toBeInTheDocument();
+    expect(screen.getByText("Live")).toBeInTheDocument();
+    expect(screen.queryByText(/Margin/)).toBeNull();
+  });
+
   it("shows score, margin vs model, and graded markets on a final", () => {
     render(
       <GameOutcome

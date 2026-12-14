@@ -54,23 +54,35 @@ export default async function WeekPage({ params, searchParams }: PageProps<"/wee
   const pinned = one(sp.run);
   const filters = parseFilters(sp);
 
+  const openGameId = one(sp.game) ?? null;
+  const emptyTrack = {
+    gradedWeeks: 0,
+    wins: 0,
+    losses: 0,
+    pushes: 0,
+    roi: null,
+    kellyRoi: null,
+    sides: { wins: 0, losses: 0, pushes: 0 },
+    totals: { wins: 0, losses: 0, pushes: 0 },
+    moneyline: { wins: 0, losses: 0, pushes: 0 },
+  };
+
   const [weeks, runs, slateGames, track, scoreboard] = await Promise.all([
     weeksWithSchedule(season),
     runsForWeek(season, week),
     slateGameCount(season, week),
-    trackRecord(season),
+    view === "table" ? trackRecord(season) : Promise.resolve(emptyTrack),
     weekScoreboard(season, week),
   ]);
   const run = pickDefaultRun(runs, slateGames, pinned);
-  const openGameId = one(sp.game) ?? null;
 
   const [verdicts, rows, checks, playersByGame, teamInputs, openGameDetail] = run
     ? await Promise.all([
         verdictsForRun(run.run_id),
         boardRows(run.run_id),
         checksForRun(run.run_id),
-        topPlayersByGame(run.run_id),
-        teamInputsForRun(run.run_id),
+        openGameId ? topPlayersByGame(run.run_id) : Promise.resolve({}),
+        openGameId || view === "table" ? teamInputsForRun(run.run_id) : Promise.resolve({}),
         openGameId ? gameDetail(run.run_id, openGameId) : Promise.resolve(null),
       ])
     : [[], await scheduleRows(season, week), new Map<string, GameChecks>(), {}, {}, null];

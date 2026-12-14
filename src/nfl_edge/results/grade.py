@@ -46,6 +46,7 @@ class GradeReport:
     props: dict = field(default_factory=dict)
     elo: dict = field(default_factory=dict)
     card: dict = field(default_factory=dict)
+    game_grades: dict = field(default_factory=dict)
 
 
 # ----------------------------------------------------------------------------- pure
@@ -562,12 +563,14 @@ def run(season: int, week: int, run_id: str | None = None) -> GradeReport:
     props = prop_grade.run(season, week, run_id=run_id)
     from ..agents.card import grade_week
     from ..priors import elo as elo_mod
+    from . import game_grades as gg_mod
     elo_written = elo_mod.write_week(season, week)
     card_summary = grade_week(season, week, games=sched_by, run_id=run_id)
+    gg_written = gg_mod.refresh_week(season, week)
     return GradeReport(
         season=season, week=week, run_ids=kept_runs, n_rows=df.height if not df.is_empty() else 0,
         n_verdicts=n_verdicts, skipped_unplayed=0, skipped_no_parquet=skipped_pq,
         assignments=assignments, picks=picks, verdicts=verd_tbl, games=games_tbl, calibration=cal,
         brier_sim=brier_s, brier_close=brier_c, monotone=mono, dfs=dfs, props=props,
-        elo=elo_written, card=card_summary,
+        elo=elo_written, card=card_summary, game_grades=gg_written,
     )

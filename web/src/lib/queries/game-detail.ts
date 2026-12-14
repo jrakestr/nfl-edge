@@ -21,7 +21,11 @@ export async function gameDetail(runId: string, gameId: string): Promise<GameDet
              m.home_moneyline,
              m.away_moneyline
       from raw.market_lines m
-      join model.market_lines_latest l on l.game_id = m.game_id
+      join (
+        select game_id, source, bookmaker
+        from model.market_lines_latest
+        where game_id = ${gameId}
+      ) l on l.game_id = m.game_id
       where m.game_id = ${gameId}
         and m.source = l.source
         and m.bookmaker is not distinct from l.bookmaker

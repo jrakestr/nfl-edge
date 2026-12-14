@@ -26,17 +26,23 @@ dig +short api.the-odds-api.com www.draftkings.com
 
 ## Week build
 
-1. Salaries, fetched and loaded into `raw.dk_salaries` (`dk-fetch` alone only writes files):
-   `uv run nfl-edge phase salaries --week W`
-   Fails at DNS: `uv run nfl-edge storage pull-salaries --week W`, then rerun the phase.
-2. Odds: `uv run nfl-edge ingest odds-api --markets h2h,spreads,totals --regions us`
-   Fails: `gh workflow run refresh.yml -f week=W`; lines use the newest stored pull.
-3. Injuries: `uv run nfl-edge ingest fantasypros-status --season S --week W`
-4. Sim: `uv run nfl-edge sim --season S --week W --draws 20000`, then `uv run nfl-edge storage push-draws --week W`
-5. Lines: `uv run nfl-edge lines --season S --week W`
-6. DFS: every slate that has not locked (Thursday: `full` + the TNF showdown; never wait for Saturday):
-   `uv run nfl-edge dfs --season S --week W --site dk --slate <slate> --lineups 150`
-7. Confirm in the DB: every built slate has 150 `model.dfs_lineups` rows on the new `run_id`.
+Follow `docs/ops.md#update--catch-up` in order. **No sim until FantasyPros +
+BettingPros + odds + salaries are pulled.** Short form:
+
+1. nflverse: `ingest --lines-only`, then `ingest --season S --week W`
+2. Salaries: `phase salaries --week W` (DNS fail → `storage pull-salaries`, rerun)
+3. Odds: `ingest odds-api --markets h2h,spreads,totals --regions us`
+   (fail → `gh workflow run refresh.yml -f week=W`)
+4. FantasyPros, all of them: `fantasypros-status`, `fantasypros-injury-reports`,
+   `benchmark fantasypros`, `fantasypros-rankings`, `fantasypros-news`
+5. BettingPros: `bettingpros --api --season S --week W` (429 daily limit → stop;
+   do not sim past a missing current-week props pull when the ask was an update)
+6. `change-check --week W`
+7. Sim: `sim --season S --week W --draws 20000`, then `storage push-draws --week W`
+8. Lines: `lines --season S --week W`
+9. DFS: every slate that has not locked (Thursday: `full` + the TNF showdown):
+   `dfs --season S --week W --site dk --slate <slate> --lineups 150`
+10. Confirm: every built slate has 150 `model.dfs_lineups` on the new `run_id`.
 
 ## Inactives
 
