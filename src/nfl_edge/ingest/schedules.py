@@ -24,10 +24,12 @@ LINE_COLS = [
     "away_spread_odds", "home_spread_odds", "over_odds", "under_odds",
 ]
 RESULT_COLS = ["away_score", "home_score", "result", "total", "overtime"]
+# The league flexes games to a new day or time, so these follow nflverse on every ingest.
+KICKOFF_COLS = ["gameday", "weekday", "gametime"]
 # Required on insert so upsert's INSERT … ON CONFLICT is valid; taken from the stored row.
 IDENTITY_COLS = ["season", "week", "away_team", "home_team"]
 FROZEN_COLS = {
-    "game_id", "season", "game_type", "week", "gameday", "weekday", "gametime",
+    "game_id", "season", "game_type", "week",
     "away_team", "home_team", "location", "stadium",
     "spread_line", "total_line", "away_moneyline", "home_moneyline",
     "away_spread_odds", "home_spread_odds", "over_odds", "under_odds",
@@ -36,7 +38,7 @@ FROZEN_COLS = {
 
 def schedule_writes(incoming: pl.DataFrame, existing: pl.DataFrame, *,
                     lines_only: bool) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Split incoming rows into inserts and result/mutable updates. Pure."""
+    """Split incoming rows into inserts and result/kickoff/mutable updates. Pure."""
     empty = incoming.clear()
     if incoming.is_empty():
         return empty, empty
@@ -45,7 +47,7 @@ def schedule_writes(incoming: pl.DataFrame, existing: pl.DataFrame, *,
     old = incoming.filter(pl.col("game_id").is_in(list(have))) if have else empty
     if old.is_empty():
         return to_insert, empty
-    update_cols = [c for c in RESULT_COLS if c in incoming.columns] if lines_only else [
+    update_cols = [c for c in RESULT_COLS + KICKOFF_COLS if c in incoming.columns] if lines_only else [
         c for c in incoming.columns if c not in FROZEN_COLS
     ]
     if not update_cols:

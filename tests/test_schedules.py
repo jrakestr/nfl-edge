@@ -41,7 +41,7 @@ def test_schedule_writes_updates_scores_not_lines():
     ins, upd = schedules.schedule_writes(incoming, existing, lines_only=True)
     assert ins.is_empty()
     assert upd.height == 1
-    assert set(upd.columns) == {"game_id", *schedules.RESULT_COLS}
+    assert set(upd.columns) == {"game_id", *schedules.RESULT_COLS, *schedules.KICKOFF_COLS}
     assert upd.row(0, named=True)["total"] == 37
     assert "total_line" not in upd.columns
     assert "spread_line" not in upd.columns
@@ -53,6 +53,16 @@ def test_schedule_writes_skips_unchanged_results():
     existing = pl.DataFrame([row])
     ins, upd = schedules.schedule_writes(incoming, existing, lines_only=True)
     assert ins.is_empty() and upd.is_empty()
+
+
+@pytest.mark.parametrize("lines_only", [True, False])
+def test_schedule_writes_moves_flexed_kickoff(lines_only):
+    incoming = pl.DataFrame([_row(weekday="Saturday", gametime="16:30", spread_line=1.0)])
+    existing = pl.DataFrame([_row(weekday="Sunday", gametime="13:00")])
+    _, upd = schedules.schedule_writes(incoming, existing, lines_only=lines_only)
+    assert upd.row(0, named=True)["weekday"] == "Saturday"
+    assert upd.row(0, named=True)["gametime"] == "16:30"
+    assert "spread_line" not in upd.columns
 
 
 def test_pad_update_adds_identity_not_lines():
@@ -76,5 +86,4 @@ def test_schedule_writes_full_ingest_does_not_touch_frozen_or_lines():
     assert "home_qb_id" in upd.columns
     assert "spread_line" not in upd.columns
     assert "total_line" not in upd.columns
-    assert "gameday" not in upd.columns
     assert "location" not in upd.columns
