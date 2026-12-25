@@ -20,12 +20,15 @@ limit skips the sim and still prices the board on the one already stored.
 | Sat 20:30 | Final sim, lines, props, 150 lineups per salary file |
 | Sun 09:45, 12:50, 13:10, 17:05 | 75 minutes before the 1:00, 4:05, 4:25, and 8:20 ET windows |
 | Mon 17:00, Thu 17:00 | 75 minutes before the 8:15 ET window |
+| Fri 09:45, 13:15, 17:00 | 75 minutes before the 1:00, 4:30, and 8:15 ET windows |
 | Tue 09:00 | Grade last week |
 | Wed 15:00, Fri 12:00 | Injury-report pass |
 
-Each Refresh run pulls odds, FantasyPros injuries into
+Each Refresh run pulls odds, the depth chart, FantasyPros injuries into
 `raw.player_overrides`, and DK salary files (fetched and loaded into `raw.dk_salaries`), and
 prints the change check; that daily run does not re-sim.
+A missing BettingPros key no longer stops Week sync before those pulls. The job still
+fails at the end, and the sim stays skipped, until that secret is set.
 The 20:00 Refresh is after the inactives lists and does not re-sim. Week sync's checkpoint
 runs pull inactives and re-sim when the injury check says so (see the table above). Refresh
 includes a full `ingest espn-league` (standings,
