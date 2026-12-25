@@ -70,7 +70,19 @@ def refresh_depth(season: int) -> int:
     snapshot = latest_depth_snapshot(season)
     with conn() as c:
         c.execute("select pg_advisory_xact_lock(27154, %s)", (season,))
-        return c.execute(DEPTH_APPEND, (snapshot.write_json(), season)).rowcount
+        written = c.execute(DEPTH_APPEND, (snapshot.write_json(), season)).rowcount
+        if written == 0:
+            # Same nflverse chart: record that we checked, without rewriting history.
+            c.execute(
+                """
+                update raw.depth_charts
+                   set ingested_at = now()
+                 where season = %s
+                   and dt = (select max(dt) from raw.depth_charts where season = %s)
+                """,
+                (season, season),
+            )
+        return written
 
 
 def build_snap_counts(df: pl.DataFrame) -> pl.DataFrame:

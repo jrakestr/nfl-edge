@@ -238,7 +238,8 @@ def test_refresh_order_and_never_sims(monkeypatch):
     run = FakeRunner(out="")
     W.run_phase("refresh", W.Context(2026, 7), runner=run, recorder=FakeRecorder())
     heads = [c[:2] for c in run.calls]
-    assert heads == [["ingest", "odds-api"], ["ingest", "--season"], ["stale-weeks", "--season"],
+    assert heads == [["ingest", "odds-api"], ["ingest", "--season"],
+                     ["ingest", "depth-charts"], ["stale-weeks", "--season"],
                      ["dk-fetch", "--season"], ["ingest", "fantasypros-status"],
                      ["ingest", "espn-league"],
                      ["ingest", "live"], ["actuals", "--season"],

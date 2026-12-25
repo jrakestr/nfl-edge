@@ -101,6 +101,7 @@ def test_salary_frame_keeps_unmatched():
     rows = D.attach_ids(D.parse_dk_csv(FIXTURE), CATALOG, {}, TEAMS)
     frame = D.salary_frame(rows, site="dk", slate_id="2026_01_main", slate_type="classic")
     assert frame.height == 7
+    assert frame["ingested_at"].null_count() == 0
     assert frame.filter(pl.col("name") == "Patrick Mahomes")["avg_points"].to_list() == [24.1]
     assert frame.filter(pl.col("name") == "Ghost Player")["player_id"].to_list() == [None]
     assert set(frame["player_dk_id"].to_list()) == {

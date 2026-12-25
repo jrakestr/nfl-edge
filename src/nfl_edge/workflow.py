@@ -280,6 +280,7 @@ def _refresh(ctx: Context) -> list[Step]:
         _step("ingest", "odds-api", "--markets", "h2h,spreads,totals", "--regions", "us",
               soft=True),
         _step("ingest", *season, "--lines-only", soft=True),
+        _step("ingest", "depth-charts", *season, soft=True),
         Step(fn=_each_week("stale-weeks", lambda w: [["lines", *season, "--week", str(w)]])),
         Step(fn=_fetch_and_load_salaries, soft=True),
         _step("ingest", "fantasypros-status", *sw, soft=True),
