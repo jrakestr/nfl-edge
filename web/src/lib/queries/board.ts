@@ -41,7 +41,7 @@ const EMPTY_EDGES: BoardRow["edges"] = {
 };
 
 /**
- * One REG game per schedule row, joined to model.market_lines_latest.
+ * One REG game per schedule row, joined to model.market_lines_frozen_at_kickoff.
  * Model fields stay null — the web app never computes a projection.
  */
 export async function scheduleRows(season: number, week: number): Promise<BoardRow[]> {
@@ -58,7 +58,7 @@ async function scheduleRowsQuery(season: number, week: number): Promise<BoardRow
     with latest as (
       select id, game_id, captured_at, source, bookmaker, spread_line, total_line,
              home_spread_odds, away_spread_odds, over_odds, under_odds, home_moneyline, away_moneyline
-      from model.market_lines_latest
+      from model.market_lines_frozen_at_kickoff
       where game_id = any(array(
         select game_id from raw.schedules
         where season = ${season} and week = ${week} and game_type = 'REG'
@@ -194,15 +194,15 @@ async function boardRowsQuery(runId: string): Promise<BoardRow[]> {
     with latest as (
       select id, game_id, captured_at, source, bookmaker, spread_line, total_line,
              home_spread_odds, away_spread_odds, over_odds, under_odds, home_moneyline, away_moneyline
-      from model.market_lines_latest
+      from model.market_lines_frozen_at_kickoff
       where game_id = any(array(select game_id from model.proj_games where run_id = ${runId}::uuid))
     ),
     newest_edge as (
       select distinct on (e.ref_id) e.ref_id, e.market_line_id
       from model.edges e
-      join raw.market_lines m on m.id = e.market_line_id
+      join model.market_lines_frozen_at_kickoff f on f.id = e.market_line_id
       where e.run_id = ${runId}::uuid
-      order by e.ref_id, m.captured_at desc, e.market_line_id desc
+      order by e.ref_id, f.captured_at desc, e.market_line_id desc
     ),
     e as (
       select e.ref_id, e.market_line_id,

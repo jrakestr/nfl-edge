@@ -186,12 +186,20 @@ export async function vegasMovementByGame(
                m.total_line::float8 as total_line
         from raw.market_lines m
         join (
-          select game_id, source, bookmaker from model.market_lines_latest
+          select game_id, source, bookmaker from model.market_lines_frozen_at_kickoff
           where game_id = any(${gameIds})
         ) l on l.game_id = m.game_id
+        join raw.schedules s on s.game_id = m.game_id
         where m.game_id = any(${gameIds})
           and m.source = l.source
           and m.bookmaker is not distinct from l.bookmaker
+          and m.captured_at <= (
+            case
+              when s.location = 'Neutral' then (s.gameday::timestamp at time zone 'America/New_York')
+              when s.gametime is null or s.gametime = '' then ((s.gameday + time '23:59') at time zone 'America/New_York')
+              else ((s.gameday::timestamp + s.gametime::time) at time zone 'America/New_York')
+            end
+          )
         order by m.game_id, m.captured_at asc, m.id asc`,
       sql()`
         select game_id, roof, surface, temp::float8 as temp, wind::float8 as wind

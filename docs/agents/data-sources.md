@@ -30,6 +30,10 @@
 - `model.market_lines_latest`: DraftKings when kickoff ≥
   `model.line_reference.effective_from` and that row has spread and total;
   otherwise nflverse. Games before that date use nflverse everywhere.
+  This view is the true latest snapshot, including prices after kickoff.
+- `model.market_lines_frozen_at_kickoff`: same book rule, last snapshot at or
+  before kickoff. The board and `nfl-edge lines` read this view so in-game
+  prices do not replace the pregame line.
 - The manual market CSV is optional and used for edges only.
 
 ## DK lobby (`nfl-edge dk-fetch`)

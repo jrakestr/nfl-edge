@@ -35,7 +35,7 @@ def load_games(run_id: str) -> list[dict]:
         with latest as (
           select id, game_id, captured_at, spread_line, total_line,
                  home_moneyline, away_moneyline, home_spread_odds, away_spread_odds, over_odds, under_odds
-          from model.market_lines_latest
+          from model.market_lines_frozen_at_kickoff
           where game_id in (select game_id from model.proj_games where run_id = %s)
         )
         select p.game_id, s.home_team, s.away_team, s.result::float8 as result,
@@ -132,7 +132,7 @@ def stale_weeks(season: int) -> list[int]:
         from latest_run lr
         join model.proj_games p on p.run_id = lr.run_id
         left join raw.market_lines latest on latest.id = (
-          select m.id from model.market_lines_latest m
+          select m.id from model.market_lines_frozen_at_kickoff m
           where m.game_id = p.game_id
         )
         left join model.verdicts v

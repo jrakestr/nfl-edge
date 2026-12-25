@@ -2273,6 +2273,25 @@ export type Database = {
           },
         ]
       }
+      market_lines_frozen_at_kickoff: {
+        Row: {
+          away_moneyline: number | null
+          away_spread_odds: number | null
+          bookmaker: string | null
+          captured_at: string | null
+          fetched_at: string | null
+          game_id: string | null
+          home_moneyline: number | null
+          home_spread_odds: number | null
+          id: number | null
+          over_odds: number | null
+          source: string | null
+          spread_line: number | null
+          total_line: number | null
+          under_odds: number | null
+        }
+        Relationships: []
+      }
       market_lines_latest: {
         Row: {
           away_moneyline: number | null

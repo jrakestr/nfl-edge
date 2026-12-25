@@ -49,6 +49,18 @@ def is_candidate(row: dict, kickoff: datetime, ref: dict | None = None) -> bool:
     return qualifies(row, r) or _is_fallback(row, r)
 
 
+def _pre_kickoff(rows: list[dict], kickoff: datetime) -> list[dict]:
+    kick = _aware(kickoff)
+    pre = []
+    for s in rows:
+        ts = s["captured_at"]
+        if getattr(ts, "tzinfo", None) is None:
+            ts = ts.replace(tzinfo=kick.tzinfo)
+        if _aware(ts) < kick:
+            pre.append(s)
+    return pre
+
+
 def pick_latest(rows: list[dict], kickoff: datetime, ref: dict | None = None) -> dict | None:
     r = _ref(ref)
     if _before_effective(kickoff, r):
@@ -60,15 +72,7 @@ def pick_latest(rows: list[dict], kickoff: datetime, ref: dict | None = None) ->
 
 def pick_close(rows: list[dict], kickoff: datetime, ref: dict | None = None) -> dict | None:
     r = _ref(ref)
-    kick = _aware(kickoff)
-    pre = []
-    for s in rows:
-        ts = s["captured_at"]
-        if getattr(ts, "tzinfo", None) is None:
-            ts = ts.replace(tzinfo=kick.tzinfo)
-        if _aware(ts) < kick:
-            pre.append(s)
-    chosen = pick_latest(pre, kickoff, r)
+    chosen = pick_latest(_pre_kickoff(rows, kickoff), kickoff, r)
     if chosen is None:
         return None
     out = dict(chosen)

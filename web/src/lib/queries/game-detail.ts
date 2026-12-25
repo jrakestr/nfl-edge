@@ -4,7 +4,7 @@ import { GameDetailSchema, type GameDetail } from "@/lib/types";
 
 /**
  * Drawer detail for one game on a run: persisted line_grid, market_lines history on the
- * same source/bookmaker as market_lines_latest, and top-8 within-game DK correlations.
+ * same source/bookmaker as market_lines_frozen_at_kickoff, and top-8 within-game DK correlations.
  */
 export async function gameDetail(runId: string, gameId: string): Promise<GameDetail> {
   const [pgRows, histRows, corrRows] = await Promise.all([
@@ -23,7 +23,7 @@ export async function gameDetail(runId: string, gameId: string): Promise<GameDet
       from raw.market_lines m
       join (
         select game_id, source, bookmaker
-        from model.market_lines_latest
+        from model.market_lines_frozen_at_kickoff
         where game_id = ${gameId}
       ) l on l.game_id = m.game_id
       where m.game_id = ${gameId}
