@@ -12,6 +12,8 @@
 - `total` = actual home+away score; `total_line` = betting O/U.
 - Game identity is the row. Scores and `result`/`overtime` arrive later and must
   overwrite null; `lines-only` must not block that.
+- A flexed kickoff date or time must overwrite the stored placeholder.
+  `lines-only` updates `gameday`, `weekday`, and `gametime`. Teams and stadium stay.
 
 ## Odds API (`nfl-edge ingest odds-api`, Python CLI only)
 - Key never goes in `web/.env.local`. Never print it or the request URL

@@ -24,14 +24,28 @@ LINE_COLS = [
     "away_spread_odds", "home_spread_odds", "over_odds", "under_odds",
 ]
 RESULT_COLS = ["away_score", "home_score", "result", "total", "overtime"]
+# Flex games move after the first insert. Date and time must follow nflverse.
+KICKOFF_COLS = ["gameday", "weekday", "gametime"]
 # Required on insert so upsert's INSERT … ON CONFLICT is valid; taken from the stored row.
 IDENTITY_COLS = ["season", "week", "away_team", "home_team"]
 FROZEN_COLS = {
-    "game_id", "season", "game_type", "week", "gameday", "weekday", "gametime",
+    "game_id", "season", "game_type", "week",
     "away_team", "home_team", "location", "stadium",
     "spread_line", "total_line", "away_moneyline", "home_moneyline",
     "away_spread_odds", "home_spread_odds", "over_odds", "under_odds",
 }
+
+
+def _changed(new, old) -> bool:
+    """Date-like kickoff values compare by calendar day so a second ingest is a no-op."""
+    if new == old:
+        return False
+    if new is None or old is None:
+        return True
+    ns, os_ = str(new), str(old)
+    if len(ns) >= 10 and len(os_) >= 10 and ns[4] == "-" and os_[4] == "-":
+        return ns[:10] != os_[:10]
+    return True
 
 
 def schedule_writes(incoming: pl.DataFrame, existing: pl.DataFrame, *,
@@ -45,7 +59,8 @@ def schedule_writes(incoming: pl.DataFrame, existing: pl.DataFrame, *,
     old = incoming.filter(pl.col("game_id").is_in(list(have))) if have else empty
     if old.is_empty():
         return to_insert, empty
-    update_cols = [c for c in RESULT_COLS if c in incoming.columns] if lines_only else [
+    live_cols = RESULT_COLS + KICKOFF_COLS
+    update_cols = [c for c in live_cols if c in incoming.columns] if lines_only else [
         c for c in incoming.columns if c not in FROZEN_COLS
     ]
     if not update_cols:
@@ -53,7 +68,7 @@ def schedule_writes(incoming: pl.DataFrame, existing: pl.DataFrame, *,
     prev = {r["game_id"]: r for r in existing.iter_rows(named=True)}
     changed_ids = [
         r["game_id"] for r in old.iter_rows(named=True)
-        if any(r.get(c) != prev.get(r["game_id"], {}).get(c) for c in update_cols)
+        if any(_changed(r.get(c), prev.get(r["game_id"], {}).get(c)) for c in update_cols)
     ]
     to_update = old.filter(pl.col("game_id").is_in(changed_ids)).select(["game_id"] + update_cols)
     return to_insert, to_update
