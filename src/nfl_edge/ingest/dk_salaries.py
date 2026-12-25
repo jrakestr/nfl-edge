@@ -269,9 +269,7 @@ def salary_frame(rows: list[dict], site: str, slate_id: str, slate_type: str) ->
         "player_dk_id": pl.Utf8, "name": pl.Utf8, "position": pl.Utf8,
         "roster_position": pl.Utf8, "team": pl.Utf8, "salary": pl.Int64,
         "avg_points": pl.Float64, "game_info": pl.Utf8, "player_id": pl.Utf8,
-        "ingested_at": pl.Datetime("us", "UTC"),
     }
-    pulled_at = datetime.now(UTC)
     recs = [{
         "site": site,
         "slate_id": slate_id,
@@ -285,7 +283,6 @@ def salary_frame(rows: list[dict], site: str, slate_id: str, slate_type: str) ->
         "avg_points": r.get("avg_points"),
         "game_info": r.get("game_info"),
         "player_id": r.get("player_id"),
-        "ingested_at": pulled_at,
     } for r in rows]
     return pl.DataFrame(recs, schema=schema) if recs else pl.DataFrame(schema=schema)
 
