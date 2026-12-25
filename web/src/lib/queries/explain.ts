@@ -102,7 +102,7 @@ export async function explainPayload(runId: string, gameId: string): Promise<Exp
     left join raw.players awl on awl.gsis_id = a.qb_lookback_id
     left join (
       select game_id, total_line, spread_line, captured_at
-      from model.market_lines_latest
+      from model.market_lines_frozen_at_kickoff
       where game_id = ${gameId}
     ) l on l.game_id = p.game_id
     where p.run_id = ${runId}::uuid and p.game_id = ${gameId}

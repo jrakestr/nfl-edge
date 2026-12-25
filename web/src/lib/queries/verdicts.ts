@@ -24,7 +24,7 @@ async function verdictsQuery(runId: string): Promise<VerdictRow[]> {
     select v.game_id, v.market_line_id::int as market_line_id, v.payload
     from model.verdicts v
     join (
-      select id from model.market_lines_latest
+      select id from model.market_lines_frozen_at_kickoff
       where game_id = any(array(select game_id from model.proj_games where run_id = ${runId}::uuid))
     ) m on m.id = v.market_line_id
     where v.run_id = ${runId}::uuid`;

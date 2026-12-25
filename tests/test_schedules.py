@@ -41,9 +41,22 @@ def test_schedule_writes_updates_scores_not_lines():
     ins, upd = schedules.schedule_writes(incoming, existing, lines_only=True)
     assert ins.is_empty()
     assert upd.height == 1
-    assert set(upd.columns) == {"game_id", *schedules.RESULT_COLS}
+    assert set(upd.columns) == {"game_id", *schedules.RESULT_COLS, *schedules.KICKOFF_COLS}
     assert upd.row(0, named=True)["total"] == 37
     assert "total_line" not in upd.columns
+    assert "spread_line" not in upd.columns
+
+
+def test_schedule_writes_updates_flexed_kickoff():
+    incoming = pl.DataFrame([_row(gameday="2026-12-26", weekday="Saturday", gametime="16:30")])
+    existing = pl.DataFrame([_row(gameday="2026-12-27", weekday="Sunday", gametime="13:00")])
+    ins, upd = schedules.schedule_writes(incoming, existing, lines_only=True)
+    assert ins.is_empty()
+    assert upd.height == 1
+    row = upd.row(0, named=True)
+    assert str(row["gameday"])[:10] == "2026-12-26"
+    assert row["weekday"] == "Saturday"
+    assert row["gametime"] == "16:30"
     assert "spread_line" not in upd.columns
 
 
@@ -53,6 +66,26 @@ def test_schedule_writes_skips_unchanged_results():
     existing = pl.DataFrame([row])
     ins, upd = schedules.schedule_writes(incoming, existing, lines_only=True)
     assert ins.is_empty() and upd.is_empty()
+
+
+def test_schedule_writes_skips_unchanged_kickoff():
+    row = _row(gameday="2026-12-26", weekday="Saturday", gametime="16:30")
+    incoming = pl.DataFrame([row])
+    existing = pl.DataFrame([row])
+    ins, upd = schedules.schedule_writes(incoming, existing, lines_only=True)
+    assert ins.is_empty() and upd.is_empty()
+
+
+def test_schedule_writes_keeps_identity_off_updates():
+    incoming = pl.DataFrame([_row(gameday="2026-12-26", weekday="Saturday", gametime="16:30",
+                                  home_team="IND", away_team="CIN", stadium="Lucas Oil")])
+    existing = pl.DataFrame([_row(gameday="2026-12-27", weekday="Sunday", gametime="13:00",
+                                  home_team="IND", away_team="CIN", stadium="Lucas Oil")])
+    _, upd = schedules.schedule_writes(incoming, existing, lines_only=True)
+    assert "home_team" not in upd.columns
+    assert "away_team" not in upd.columns
+    assert "stadium" not in upd.columns
+    assert "game_id" in upd.columns
 
 
 def test_pad_update_adds_identity_not_lines():
@@ -76,5 +109,5 @@ def test_schedule_writes_full_ingest_does_not_touch_frozen_or_lines():
     assert "home_qb_id" in upd.columns
     assert "spread_line" not in upd.columns
     assert "total_line" not in upd.columns
-    assert "gameday" not in upd.columns
+    assert "gameday" in upd.columns
     assert "location" not in upd.columns

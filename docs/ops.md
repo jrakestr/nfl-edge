@@ -17,6 +17,7 @@ limit skips the sim and still prices the board on the one already stored.
 
 | Phoenix | What |
 |---|---|
+| Sat 13:15, 16:45 | 75 minutes before the 4:30 and 8:00 ET Saturday windows |
 | Sat 20:30 | Final sim, lines, props, 150 lineups per salary file |
 | Sun 09:45, 12:50, 13:10, 17:05 | 75 minutes before the 1:00, 4:05, 4:25, and 8:20 ET windows |
 | Mon 17:00, Thu 17:00 | 75 minutes before the 8:15 ET window |
@@ -162,9 +163,9 @@ Steps, in order: `nfl-edge ingest odds-api` (`h2h,spreads,totals`, 3 credits), `
 
 The hour check uses `America/Los_Angeles`. The grid is the twelve even hours, all day, about 36 credits (3 × 12) when each of those fires lands before minute 15, plus 3 more on each week-rebuild. There is no daytime window. Until 2026-11-01 those hours match Phoenix. After that date Pacific standard time is one hour behind Phoenix, so an even Los Angeles hour is an odd Phoenix hour.
 
-`nfl-edge ingest --season 2026 --lines-only` pulls the nflverse schedule for the whole season. New `game_id`s are inserted into `raw.schedules`. Existing rows receive `away_score`, `home_score`, `result`, `total` (score sum), and `overtime` when those values change. Kickoff, teams, stadium, and the betting columns stay as stored. The same pull inserts nflverse rows into `raw.market_lines` with `on conflict do nothing`. Those rows have null `bookmaker` and `fetched_at`, so an unchanged line is a no-op. An Odds API pull is a new row because `fetched_at` is in the unique key.
+`nfl-edge ingest --season 2026 --lines-only` pulls the nflverse schedule for the whole season. New `game_id`s are inserted into `raw.schedules`. Existing rows receive `away_score`, `home_score`, `result`, `total` (score sum), `overtime`, and a flexed kickoff date or time when those values change. Teams, stadium, and the betting columns stay as stored. The same pull inserts nflverse rows into `raw.market_lines` with `on conflict do nothing`. Those rows have null `bookmaker` and `fetched_at`, so an unchanged line is a no-op. An Odds API pull is a new row because `fetched_at` is in the unique key.
 
-nflverse schedule lines are not a live odds feed. Snapshot resolution is bounded by upstream refresh. Games kicking off before `2026-09-20T00:00:00Z` stay on nflverse everywhere. From that instant the reference book is DraftKings (`config/line_reference.yaml`, `model.line_reference`). A DraftKings row missing spread or total falls back to nflverse.
+nflverse schedule lines are not a live odds feed. Snapshot resolution is bounded by upstream refresh. Games kicking off before `2026-09-20T00:00:00Z` stay on nflverse everywhere. From that instant the reference book is DraftKings (`config/line_reference.yaml`, `model.line_reference`). A DraftKings row missing spread or total falls back to nflverse. The board keeps the last price at or before kickoff. After kickoff, `market_lines_latest` still stores later pulls for history.
 
 Verify: `launchctl print gui/$(id -u)/com.nfl-edge.lines-only` (`state`, `runs`, next interval).
 

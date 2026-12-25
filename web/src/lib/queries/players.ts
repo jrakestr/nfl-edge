@@ -150,7 +150,7 @@ export type SlateLineInfo = {
 };
 
 /**
- * Latest spread & total per game for `(season, week)`, coalescing `model.market_lines_latest`
+ * Latest spread & total per game for `(season, week)`, coalescing `model.market_lines_frozen_at_kickoff`
  * over `raw.schedules`, then `model.proj_games` fair lines as fallback. Cached at `LINE_TTL` (60s)
  * so moving pre-kickoff lines are never trapped inside `RUN_TTL`.
  */
@@ -175,7 +175,7 @@ async function latestSlateLinesQuery(
   const rows = await sql()`
     with latest as (
       select game_id, spread_line, total_line
-      from model.market_lines_latest
+      from model.market_lines_frozen_at_kickoff
       where game_id = any(array(
         select game_id from raw.schedules
         where season = ${season} and week = ${week} and game_type = 'REG'

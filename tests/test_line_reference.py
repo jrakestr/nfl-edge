@@ -133,6 +133,18 @@ def test_close_ignores_post_kickoff_and_has_no_schedules_fallback():
     assert pick_close([_row(4, captured_at=kick.replace(hour=15))], kick) is None
 
 
+def test_latest_keeps_in_game_odds_after_kickoff():
+    kick = WK2_SUN_KICK
+    snaps = [
+        _row(2, captured_at=kick.replace(hour=11), spread=3.5, total=45.0),
+        _row(3, captured_at=kick.replace(hour=12), spread=3.0, total=44.5),
+        _row(4, captured_at=kick.replace(hour=15), spread=1.0, total=50.0),
+    ]
+    chosen = pick_latest(snaps, kick)
+    assert chosen["id"] == 4
+    assert chosen["spread_line"] == 1.0
+
+
 def test_effective_from_is_2026_09_20_utc():
     from nfl_edge.config import line_reference
 

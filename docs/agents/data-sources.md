@@ -12,6 +12,8 @@
 - `total` = actual home+away score; `total_line` = betting O/U.
 - Game identity is the row. Scores and `result`/`overtime` arrive later and must
   overwrite null; `lines-only` must not block that.
+- A flexed kickoff date or time must overwrite the stored placeholder.
+  `lines-only` updates `gameday`, `weekday`, and `gametime`. Teams and stadium stay.
 
 ## Odds API (`nfl-edge ingest odds-api`, Python CLI only)
 - Key never goes in `web/.env.local`. Never print it or the request URL
@@ -28,6 +30,10 @@
 - `model.market_lines_latest`: DraftKings when kickoff ≥
   `model.line_reference.effective_from` and that row has spread and total;
   otherwise nflverse. Games before that date use nflverse everywhere.
+  This view is the true latest snapshot, including prices after kickoff.
+- `model.market_lines_frozen_at_kickoff`: same book rule, last snapshot at or
+  before kickoff. The board and `nfl-edge lines` read this view so in-game
+  prices do not replace the pregame line.
 - The manual market CSV is optional and used for edges only.
 
 ## DK lobby (`nfl-edge dk-fetch`)
