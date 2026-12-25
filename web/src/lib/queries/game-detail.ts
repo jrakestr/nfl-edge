@@ -26,9 +26,17 @@ export async function gameDetail(runId: string, gameId: string): Promise<GameDet
         from model.market_lines_frozen_at_kickoff
         where game_id = ${gameId}
       ) l on l.game_id = m.game_id
+      join raw.schedules s on s.game_id = m.game_id
       where m.game_id = ${gameId}
         and m.source = l.source
         and m.bookmaker is not distinct from l.bookmaker
+        and m.captured_at <= (
+          case
+            when s.location = 'Neutral' then (s.gameday::timestamp at time zone 'America/New_York')
+            when s.gametime is null or s.gametime = '' then ((s.gameday + time '23:59') at time zone 'America/New_York')
+            else ((s.gameday::timestamp + s.gametime::time) at time zone 'America/New_York')
+          end
+        )
       order by m.captured_at asc, m.id asc`,
     sql()`
       select coalesce(pa.display_name, c.player_id_a) as a,
