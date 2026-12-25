@@ -109,6 +109,8 @@ def test_saved_fp_row_no_longer_listed_is_reported_and_left_in_place():
 
 
 def test_run_dry_run_writes_nothing(monkeypatch):
+    from nfl_edge.ingest import fantasypros_injury_reports
+
     class C:
         calls = 1
 
@@ -116,11 +118,15 @@ def test_run_dry_run_writes_nothing(monkeypatch):
             return inj()
 
     monkeypatch.setattr(S, "_load", lambda season, week: (CATALOG, {}, WEEK_TEAMS, {}))
+    snapshots = []
+    monkeypatch.setattr(fantasypros_injury_reports, "append_snapshot",
+                        lambda *args: snapshots.append(args) or {"snapshots": 1})
     wrote = []
     monkeypatch.setattr(S, "write_overrides", lambda df: wrote.append(df) or df.height)
     r = S.run(2026, 5, dry_run=True, client=C())
-    assert wrote == [] and r["written"] == 0 and r["upserts"]
+    assert snapshots == [] and wrote == [] and r["written"] == 0 and r["upserts"]
     r2 = S.run(2026, 5, dry_run=False, client=C())
+    assert len(snapshots) == r2["snapshot_rows"] == 1
     assert len(wrote) == 1 and r2["written"] == len(r2["upserts"])
 
 

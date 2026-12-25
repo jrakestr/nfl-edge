@@ -9,6 +9,11 @@ name: Refresh
 on:
   schedule:
     - cron: "0 3 * * *"   # 20:00 Phoenix daily (temporary; see STATUS.md)
+  # Game-day card (kept off). Each fire is an odds pull (3 credits) plus FantasyPros
+  # status, on top of the 20:00 Refresh. Enable only when that daily pause is lifted.
+  #   - cron: "*/30 * * * 0,1,4"   # every 30 min, Sun/Mon/Thu UTC
+  # The command, when enabled, is: uv run nfl-edge agent run
+  # Dispatch it before then with Actions → "Agent card" (agent.yml). See docs/ops.md.
   workflow_dispatch:
     inputs:
       week:

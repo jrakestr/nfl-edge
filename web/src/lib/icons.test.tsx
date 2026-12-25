@@ -22,6 +22,7 @@ describe("icons", () => {
     expect([...METRIC_KEYS].sort()).toEqual(
       [
         "edge",
+        "freshness",
         "exclude",
         "leverage",
         "lock",
@@ -38,7 +39,7 @@ describe("icons", () => {
       expect(METRICS[key]).toBeTypeOf("object");
     }
     expect(Object.keys(NAV_ICONS).sort()).toEqual(
-      ["board", "claims", "games", "grading", "history", "league", "lineups", "optimize", "players", "props", "research", "review", "workflow"].sort(),
+      ["audit", "board", "card", "claims", "debate", "games", "grading", "history", "league", "lineups", "optimize", "players", "props", "research", "review", "workflow"].sort(),
     );
   });
 

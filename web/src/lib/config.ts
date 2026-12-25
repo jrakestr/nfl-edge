@@ -26,6 +26,8 @@ export const NAV = [
   { href: "/review", label: "Slate review", match: /^\/review|\/week\/\d+\/dfs\/[^/]+\/[^/]+\/review/, icon: "review", group: "DFS" },
   { href: "/history", label: "Contest history", match: /^\/history/, icon: "history", group: "DFS" },
   { href: "/grading", label: "Grading", match: /^\/grading/, icon: "grading", group: "Grade" },
+  { href: "/card", label: "Card", match: /^\/card/, icon: "card", group: "Grade" },
+  { href: "/audit", label: "Audit", match: /^\/audit/, icon: "audit", group: "Grade" },
   { href: "/week/1/claims", label: "Claims", match: /\/week\/\d+\/claims/, icon: "claims", group: "Grade" },
   { href: "/league", label: "LOC league", match: /^\/league/, icon: "league", group: "League" },
   { href: "/workflow", label: "Workflow", match: /^\/workflow/, icon: "workflow", group: "Run" },

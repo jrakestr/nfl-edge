@@ -259,7 +259,8 @@ def test_forward_grade_jev_aggregates_residuals_and_dnp():
 def test_zero_leakage_into_sim_priors_or_dfs_optimizer():
     """Architectural invariant: nothing in sim/, priors/, or dfs/ imports or queries jev_judgments or fantasypros_news."""
     src_root = Path(__file__).resolve().parents[1] / "src" / "nfl_edge"
-    forbidden = ("jev_judgments", "fantasypros_news", "typesafe_sdk", "jev_client", "audit_questions")
+    forbidden = ("jev_judgments", "fantasypros_news", "typesafe_sdk", "jev_client", "audit_questions",
+                 "ops.agent_card", "ops.event_log", "ops.debate_messages", "agents.evidence")
     for folder in ("sim", "priors", "dfs"):
         for py in (src_root / folder).rglob("*.py"):
             text = py.read_text()
